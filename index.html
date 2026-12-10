@@ -72,7 +72,7 @@
 
   <link rel="preload" href="fonts/BigShouldersDisplay.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="fonts/fonts.css">
-  <link rel="stylesheet" href="style.css?v=20261210c">
+  <link rel="stylesheet" href="style.css?v=20261210f">
 </head>
 <body>
   <a class="skip" href="#content">Ir a la carta</a>
@@ -185,10 +185,15 @@
     <select id="option-modal-select" class="select"></select>
 
     <div id="coffee-options" class="coffee-options hidden">
-      <label class="check" for="coffee-decaf">
+      <label class="check" for="coffee-decaf" id="row-decaf">
         <input type="checkbox" id="coffee-decaf">
         <span>Descafeinado</span>
       </label>
+
+      <div class="field-row" id="row-milk">
+        <label for="coffee-milk" id="milk-label">Leche</label>
+        <select id="coffee-milk" class="select"></select>
+      </div>
 
       <div class="field-row">
         <label for="coffee-sweetener">Azúcar o edulcorante</label>
@@ -200,7 +205,7 @@
         </select>
       </div>
 
-      <div class="field-row">
+      <div class="field-row" id="row-type">
         <label for="coffee-type">Tipo de café</label>
         <select id="coffee-type" class="select">
           <option value="">Elige el tipo de café…</option>
@@ -222,7 +227,7 @@
     </div>
   </div>
 
-  <script src="ilustraciones.js?v=20261210c"></script>
-  <script src="app.js?v=20261210c"></script>
+  <script src="ilustraciones.js?v=20261210f"></script>
+  <script src="app.js?v=20261210f"></script>
 </body>
 </html>

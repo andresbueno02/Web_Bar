@@ -37,13 +37,15 @@ let ordersDisabledMessage = DEFAULT_ORDERS_DISABLED_MSG;
 
 let cart = []; // { key, name, price, quantity, opcion }
 let pendingOptionItem = null; // producto en espera de elegir opción en el modal
-let optionModalMode = 'select'; // 'select' (refrescos) | 'coffee' (personalización de café)
+let optionModalMode = 'select'; // 'select' (refrescos) | 'coffee' | 'infusion' | 'chai' (personalizar la bebida)
+let pendingNeedsType = false;   // el café pide tipo; el capuchino, las infusiones y los chais no
 
 const COFFEE_EXCLUDED_PRODUCTS = new Set([
   'cafe bombon',
   'colacao',
   'descafeinado de sobre'
 ]);
+const BEBIDAS_CON_LECHE = new Set(['colacao', 'descafeinado de sobre']);
 const COFFEE_TYPES_REGEX = /^(Solo|Cortado|Mitad|Sombra|Nube|Manchado)(?:,|$)/;
 
 // --- CONFIGURATION LINKS (FALLBACK & SHEET DB) ---
@@ -111,6 +113,10 @@ const coffeeOptionsEl = document.getElementById('coffee-options');
 const coffeeDecafEl = document.getElementById('coffee-decaf');
 const coffeeSweetenerEl = document.getElementById('coffee-sweetener');
 const coffeeTypeEl = document.getElementById('coffee-type');
+const coffeeMilkEl = document.getElementById('coffee-milk');
+const milkLabel = document.getElementById('milk-label');
+const rowType = document.getElementById('row-type');
+const rowDecaf = document.getElementById('row-decaf');
 const optionModalError = document.getElementById('option-modal-error');
 const optionModalCancel = document.getElementById('option-modal-cancel');
 const optionModalConfirm = document.getElementById('option-modal-confirm');
@@ -341,20 +347,22 @@ function setupEventListeners() {
       return;
     }
 
-    if (optionModalMode === 'coffee') {
-      const coffeeType = coffeeTypeEl.value;
-      if (!coffeeType) {
+    if (optionModalMode === 'select') {
+      addToCart(pendingOptionItem, optionModalSelect.value);
+    } else {
+      // Café, infusión o chai: mismo texto que la app de camareros (tipo, descafeinado, leche, azúcar)
+      if (pendingNeedsType && !coffeeTypeEl.value) {
         optionModalError.textContent = 'Elige qué tipo de café quieres.';
         optionModalError.classList.remove('hidden');
         coffeeTypeEl.focus();
         return;
       }
-      const parts = [coffeeType];
-      if (coffeeDecafEl.checked) parts.push('Descafeinado');
+      const parts = [];
+      if (pendingNeedsType) parts.push(coffeeTypeEl.value);
+      if (optionModalMode === 'coffee' && coffeeDecafEl.checked) parts.push('Descafeinado');
+      if (coffeeMilkEl.value) parts.push(coffeeMilkEl.value);
       parts.push(coffeeSweetenerEl.value);
-      addToCart(pendingOptionItem, parts.join(', '));
-    } else {
-      addToCart(pendingOptionItem, optionModalSelect.value);
+      addToCart(pendingOptionItem, parts.join(', '), true);
     }
 
     closeOptionModal();
@@ -784,6 +792,52 @@ function normalizeText(str) {
     .toLowerCase();
 }
 
+// Leche disponible según la bebida: [valor que se envía, texto que se ve]
+const LECHES_BEBIDA = {
+  coffee: [['', 'Normal'], ['Sin lactosa', 'Sin lactosa'], ['Leche vegetal', 'Leche vegetal']],
+  infusion: [['Agua', 'Agua'], ['Leche', 'Leche'], ['Leche sin lactosa', 'Leche sin lactosa'], ['Leche vegetal', 'Leche vegetal']],
+  chai: [['Leche', 'Leche'], ['Leche sin lactosa', 'Leche sin lactosa'], ['Leche vegetal', 'Leche vegetal']],
+  azucar: [['', '']]   // sin leche que elegir
+};
+
+// 'coffee' | 'infusion' | 'chai' | null (el resto de productos no llevan opciones propias)
+function drinkKind(item) {
+  if (isCoffeeCustomizable(item)) return 'coffee';
+  const cat = normalizeText(item.category);
+  if (cat === 'infusiones') return 'infusion';
+  if (cat === 'chai') return 'chai';
+  // Colacao y descafeinado de sobre: leche + azúcar, como el chai (sin tipo de café)
+  if ((cat === 'cafes' || cat === 'cafe') && BEBIDAS_CON_LECHE.has(normalizeText(item.name))) return 'chai';
+  // Café bombón: solo se elige el azúcar
+  if ((cat === 'cafes' || cat === 'cafe') && normalizeText(item.name) === 'cafe bombon') return 'azucar';
+  return null;
+}
+
+function openDrinkModal(item, kind) {
+  // El capuchino siempre es igual: no pide tipo de café. Infusiones y chais tampoco.
+  const sinTipo = kind !== 'coffee' || normalizeText(item.name).includes('capuch');
+  pendingOptionItem = item;
+  optionModalMode = kind;
+  pendingNeedsType = !sinTipo;
+  optionModalTitle.textContent = kind === 'coffee' ? `${item.name} — personaliza tu café` : `${item.name} — personaliza tu bebida`;
+  optionModalSelect.classList.add('hidden');
+  coffeeOptionsEl.classList.remove('hidden');
+  rowType.classList.toggle('hidden', sinTipo);
+  rowDecaf.classList.toggle('hidden', kind !== 'coffee');
+  document.getElementById('row-milk').classList.toggle('hidden', kind === 'azucar');
+  milkLabel.textContent = kind === 'coffee' ? 'Leche' : 'Con';
+  coffeeMilkEl.innerHTML = LECHES_BEBIDA[kind].map(([valor, texto]) =>
+    `<option value="${escapeHTML(valor)}">${escapeHTML(texto)}</option>`).join('');
+  coffeeMilkEl.selectedIndex = 0;
+  coffeeDecafEl.checked = false;
+  coffeeSweetenerEl.value = 'Sin azúcar';
+  coffeeTypeEl.value = '';
+  optionModalError.textContent = '';
+  optionModalError.classList.add('hidden');
+  optionOverlay.classList.remove('hidden');
+  optionModal.classList.remove('hidden');
+}
+
 function isCoffeeCustomizable(item) {
   const normCustom = normalizeText(item.customizable);
   if (normCustom === 'cafe' || normCustom === 'cafes') return true;
@@ -799,19 +853,9 @@ function isCoffeeCustomizable(item) {
 function handleAddClick(item) {
   if (!ordersEnabled) return;
 
-  if (isCoffeeCustomizable(item)) {
-    pendingOptionItem = item;
-    optionModalMode = 'coffee';
-    optionModalTitle.textContent = `${item.name} — personaliza tu café`;
-    optionModalSelect.classList.add('hidden');
-    coffeeOptionsEl.classList.remove('hidden');
-    coffeeDecafEl.checked = false;
-    coffeeSweetenerEl.value = 'Sin azúcar';
-    coffeeTypeEl.value = '';
-    optionModalError.textContent = '';
-    optionModalError.classList.add('hidden');
-    optionOverlay.classList.remove('hidden');
-    optionModal.classList.remove('hidden');
+  const bebida = drinkKind(item);
+  if (bebida) {
+    openDrinkModal(item, bebida);
     return;
   }
 
@@ -841,7 +885,7 @@ function closeOptionModal() {
   optionModal.classList.add('hidden');
 }
 
-function addToCart(item, opcion) {
+function addToCart(item, opcion, literal) {
   const key = item.name + '|' + (opcion || '');
   const existing = cart.find(line => line.key === key);
   if (existing) {
@@ -853,7 +897,8 @@ function addToCart(item, opcion) {
       name: item.name,
       price: typeof item.price === 'number' ? item.price : 0,
       quantity: 1,
-      opcion: opcion || null
+      opcion: opcion || null,
+      literal: !!literal   // true: la opción ya es una frase completa (no se le antepone «con»)
     });
   }
   renderCart();
@@ -875,7 +920,7 @@ function renderCart() {
 
   cartItemsEl.innerHTML = cart.map((line, idx) => {
     const opcionLabel = line.opcion
-      ? (COFFEE_TYPES_REGEX.test(line.opcion) ? line.opcion : `con ${line.opcion}`)
+      ? (line.literal || COFFEE_TYPES_REGEX.test(line.opcion) ? line.opcion : `con ${line.opcion}`)
       : '';
     return `
     <div class="cart-line">

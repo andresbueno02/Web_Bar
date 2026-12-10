@@ -116,6 +116,7 @@
 
   /* ---------- opciones de producto (igual que la web de clientes) ---------- */
   var COFFEE_EXCL = ['cafe bombon', 'colacao', 'descafeinado de sobre'];
+  var CON_LECHE = ['colacao', 'descafeinado de sobre'];
   var TIPOS = ['Solo', 'Cortado', 'Mitad', 'Sombra', 'Nube', 'Manchado'];
   var LECHES_INFUSION = ['Agua', 'Leche', 'Leche sin lactosa', 'Leche vegetal'];
   var LECHES_CHAI = ['Leche', 'Leche sin lactosa', 'Leche vegetal'];
@@ -127,7 +128,10 @@
     var cat = norm(it.cat);
     if ((cat === 'cafes' || cat === 'cafe') && COFFEE_EXCL.indexOf(norm(it.name)) === -1) return 'cafe';
     if (cat === 'infusiones') return 'infusion';
+    // Tipo 'chai' = bebida con leche: chai, Colacao y descafeinado de sobre (leche + azúcar, sin tipo de café)
     if (cat === 'chai') return 'chai';
+    if ((cat === 'cafes' || cat === 'cafe') && CON_LECHE.indexOf(norm(it.name)) > -1) return 'chai';
+    if ((cat === 'cafes' || cat === 'cafe') && norm(it.name) === 'cafe bombon') return 'azucar'; // el bombón solo lleva azúcar
     if (it.custom) {
       var pool = S.menu.filter(function (p) { return p.cat === it.custom && avail(p); });
       if (pool.length) return 'mix';
@@ -281,6 +285,8 @@
     } else if (o.kind === 'infusion' || o.kind === 'chai') {
       g += '<div class="grp"><h3 class="sec">Con</h3><div class="opts">' + (o.kind === 'chai' ? LECHES_CHAI : LECHES_INFUSION).map(function (t) { return chipB('leche', t, o.leche === t); }).join('') + '</div></div>' +
         '<div class="grp"><h3 class="sec">Azúcar</h3><div class="opts">' + AZUCAR.map(function (t) { return chipB('azucar', t, o.azucar === t); }).join('') + '</div></div>';
+    } else if (o.kind === 'azucar') {
+      g += '<div class="grp"><h3 class="sec">Azúcar</h3><div class="opts">' + AZUCAR.map(function (t) { return chipB('azucar', t, o.azucar === t); }).join('') + '</div></div>';
     } else if (o.kind === 'mix') {
       var pool = S.menu.filter(function (p) { return p.cat === it.custom && avail(p); });
       g += '<div class="grp"><h3 class="sec">Con</h3><div class="opts">' + chipB('mixer', 'Sin refresco', o.mixer === '') .replace('data-v="Sin refresco"', 'data-v=""') +
@@ -420,6 +426,7 @@
         if (!o.noTipo && !o.tipo) { o.error = 'Elige qué tipo de café.'; renderSheet(); return; }
         op = [o.noTipo ? '' : o.tipo, o.desc ? 'Descafeinado' : '', o.lac ? 'Sin lactosa' : o.veg ? 'Leche vegetal' : '', o.azucar].filter(Boolean).join(', ');
       } else if (o.kind === 'infusion' || o.kind === 'chai') op = [o.leche, o.azucar].join(', ');
+      else if (o.kind === 'azucar') op = o.azucar;
       else if (o.kind === 'mix') op = o.mixer;
       addLine(o.item, op, o.qty); S.sheet = null; renderSheet(); render(); toast('Añadido: ' + o.item.name);
     },

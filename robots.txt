@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /comandas/
+
+Sitemap: https://atlantidacafe.es/sitemap.xml

@@ -1,6 +1,6 @@
 /**
  * Atlantida Cafe - Carta digital y pedidos por QR
- * Google Sheets API Integration & Dynamic Rendering
+ * La carta se lee de Google Sheets; los pedidos salen por Apps Script hacia Telegram.
  */
 
 // --- CONFIGURATION ---
@@ -11,10 +11,10 @@ let SPREADSHEET_ID = DEFAULT_SPREADSHEET_ID;
 
 // --- STATE MANAGEMENT ---
 let menuData = [];
-let activeCategory = 'all';
 let searchTerm = '';
-let sortOrder = 'price-asc';
-let savedCategory = 'all';
+let route = 'inicio';   // 'inicio' o el id de un bloque de categoría (#cafes, #cervezas...)
+let activeSub = 0;      // pestaña de subcategoría abierta dentro de un bloque
+let lastFocusedBeforeCart = null;
 
 // --- PEDIDOS (CARRITO -> TELEGRAM) ---
 // URL del Web App de Google Apps Script que recibe el pedido y lo publica en el grupo de Telegram.
@@ -54,6 +54,7 @@ let configLinks = {
   reviews_url: 'https://www.google.com/search?q=Atlantida+Cafe+Rese%C3%B1as#lkt=LocalPoiReviews'
 };
 
+
 // --- CONFIGURACIÓN DE HORARIOS (OPENING HOURS) ---
 // Configura aquí los horarios del bar en formato de 24h.
 // 0: Domingo, 1: Lunes, 2: Martes, 3: Miércoles, 4: Jueves, 5: Viernes, 6: Sábado
@@ -68,86 +69,22 @@ const openingHoursDefecto = {
   4: { open: '16:00', close: '00:00' }, // Jueves
   5: { open: '16:00', close: '02:00' }, // Viernes
   6: { open: '16:00', close: '02:00' }  // Sábado
-  // Domingo cerrado - al omitirlo, el sistema lo detecta como cerrado automáticamente
+  // Domingo cerrado salvo en diciembre (ver DOMINGO_DICIEMBRE); si el Sheet define horario_domingo, manda el Sheet
 };
 let openingHours = openingHoursDefecto;
 
-// --- MOCK DATA (FALLBACK) ---
-// Se muestra si la red falla o si no se ha configurado el ID del Sheet
-const mockMenuData = [
-  {
-    id: 1,
-    category: 'Cócteles',
-    name: 'Margarita de Mezcal',
-    description: 'Mezcal artesanal, licor de naranja, sirope de agave y zumo de lima fresco con sal de gusano en el borde.',
-    price: 9.50,
-    available: true,
-    imageUrl: 'https://images.unsplash.com/photo-1514362545857-3bc16c4c7d1b?auto=format&fit=crop&q=80&w=600'
-  },
-  {
-    id: 2,
-    category: 'Cócteles',
-    name: 'Smoked Penicillin',
-    description: 'Whisky escocés blended, sirope artesanal de jengibre y miel de brezo, zumo de limón y flotador de whisky turbio de Islay.',
-    price: 10.50,
-    available: true,
-    imageUrl: 'https://images.unsplash.com/photo-1470337458703-46ad1756a187?auto=format&fit=crop&q=80&w=600'
-  },
-  {
-    id: 3,
-    category: 'Comida',
-    name: 'Tacos de Cochinita Pibil',
-    description: 'Tres tortillas de maíz nixtamalizado, panceta de cerdo desmechada marinada en achiote, cebolla morada encurtida y cilantro fresco.',
-    price: 9.00,
-    available: true,
-    imageUrl: 'https://images.unsplash.com/photo-1565299585323-38d6b0865b47?auto=format&fit=crop&q=80&w=600'
-  },
-  {
-    id: 4,
-    category: 'Comida',
-    name: 'Tabla de Quesos y Embutidos',
-    description: 'Selección curada de quesos locales de oveja y cabra, cecina de león ahumada, almendras tostadas y pan de masa madre con tomate.',
-    price: 14.50,
-    available: true,
-    imageUrl: 'https://images.unsplash.com/photo-1631206756286-9a2df99540c4?auto=format&fit=crop&q=80&w=600'
-  },
-  {
-    id: 5,
-    category: 'Bebidas',
-    name: 'IPA Local - Grifo',
-    description: 'Cerveza artesanal de estilo India Pale Ale. Aromas cítricos intensos, lúpulos locales y amargor balanceado de 6.2% vol.',
-    price: 4.80,
-    available: true,
-    imageUrl: 'https://images.unsplash.com/photo-1532634922-8fe0b757fb13?auto=format&fit=crop&q=80&w=600'
-  },
-  {
-    id: 6,
-    category: 'Bebidas',
-    name: 'Kombucha de Jengibre y Limón',
-    description: 'Té fermentado de cultivo ecológico local, infusionado en frío con raíces de jengibre fresco y zumo de limón siciliano.',
-    price: 4.20,
-    available: true,
-    imageUrl: 'https://images.unsplash.com/photo-1595981267035-7b04ca84a82d?auto=format&fit=crop&q=80&w=600'
-  }
-];
+// En diciembre los domingos se abre. Fuera de diciembre vuelve a figurar cerrado sin tocar nada.
+const DOMINGO_DICIEMBRE = { open: '16:00', close: '00:00' };
+const TEXTO_DOMINGO_DICIEMBRE = 'Abierto todos los domingos de diciembre';
+
 
 // --- DOM ELEMENTS ---
-const menuGrid = document.getElementById('menu-grid');
-const categoryFilters = document.getElementById('category-filters');
+const contentEl = document.getElementById('content');
+const heroEl = document.getElementById('hero');
+const searchInputEl = document.getElementById('search-input');
 const errorContainer = document.getElementById('error-container');
 const errorMessage = document.getElementById('error-message');
 const btnRetry = document.getElementById('btn-retry');
-
-// Debugger DOM Elements
-const btnToggleDebugger = document.getElementById('btn-toggle-debugger');
-const debuggerPanel = document.getElementById('debugger-panel');
-const debuggerChevron = document.getElementById('debugger-chevron');
-const connectionStatusDot = document.getElementById('connection-status-dot');
-const connectionStatusText = document.getElementById('connection-status-text');
-const debugSheetId = document.getElementById('debug-sheet-id');
-const debugApiUrl = document.getElementById('debug-api-url');
-const debugLastSync = document.getElementById('debug-last-sync');
-const debugRowsCount = document.getElementById('debug-rows-count');
 
 // Carrito / Pedido DOM Elements
 const ordersDisabledBanner = document.getElementById('orders-disabled-banner');
@@ -268,7 +205,7 @@ function mostrarAvisoPedidoPendiente() {
   ).join(', ');
 
   cartPendingBanner.innerHTML = `
-    <strong>⚠️ Pedido no confirmado (${escapeHTML(detalle.hora)})</strong>
+    <strong>Pedido no confirmado (${escapeHTML(detalle.hora)})</strong>
     <p>Mesa ${escapeHTML(detalle.mesa)}: ${escapeHTML(lineas)}${detalle.notas ? ' — Notas: ' + escapeHTML(detalle.notas) : ''}</p>
     <p>No se pudo enviar por la web. Enséñale esto a un camarero.</p>
     <button type="button" class="btn-dismiss-pending" id="btn-dismiss-pending">Ya avisé, descartar aviso</button>
@@ -282,15 +219,17 @@ function mostrarAvisoPedidoPendiente() {
 // --- INIT APP ---
 document.addEventListener('DOMContentLoaded', () => {
   setupEventListeners();
-  checkDebugMode();
-  initStatusWidget(); // Inicializa el widget de abierto/cerrado
-  setInterval(initStatusWidget, 60000); // Refresca abierto/cerrado sin recargar la página
+  readRoute();
+  updateActionButtons();
+  initStatusWidget(); // luz verde/roja y horarios
+  setInterval(initStatusWidget, 60000); // se refresca sola, sin recargar la página
   initMesa();
   restaurarCarrito();
   renderCart();
   mostrarAvisoPedidoPendiente();
+  renderView();
   loadData();
-  loadConfig(); // Inicia la carga de la configuración de enlaces
+  loadConfig(); // enlaces, horarios y modo "solo barra" desde la pestaña Config
 });
 
 // --- MESA (detección automática vía QR / ?mesa=N) ---
@@ -300,58 +239,70 @@ function initMesa() {
     mesaInput.value = mesaParam.trim();
     mesaInput.readOnly = true;
     mesaInput.classList.add('locked');
+    const chip = document.getElementById('mesa-chip');
+    if (chip) {
+      chip.textContent = 'Estás en la mesa ' + mesaParam.trim();
+      chip.classList.remove('hidden');
+    }
   }
+}
+
+// --- NAVEGACIÓN (hash: #inicio, #cafes, #cervezas...) ---
+function readRoute() {
+  const h = decodeURIComponent(window.location.hash.slice(1));
+  if (h === 'horario') return false; // el navegador hace scroll al pie; la vista no cambia
+  route = h || 'inicio';
+  return true;
+}
+
+function onHashChange() {
+  if (!readRoute()) return;
+  activeSub = 0;
+  if (searchTerm) {
+    searchTerm = '';
+    searchInputEl.value = '';
+  }
+  renderView();
+  window.scrollTo(0, 0);
+  const title = document.getElementById('page-title');
+  if (title) title.focus({ preventScroll: true });
 }
 
 // --- EVENTS ---
 function setupEventListeners() {
-  // Toggle Collapsible Debugger
-  btnToggleDebugger.addEventListener('click', () => {
-    const isOpen = debuggerPanel.classList.toggle('open');
-    debuggerChevron.classList.toggle('open', isOpen);
-  });
-
-  // Retry sync button
   btnRetry.addEventListener('click', () => {
     loadData();
   });
 
-  // Search and Sort inputs
-  const searchInput = document.getElementById('search-input');
-  const sortSelect = document.getElementById('sort-select');
+  // Buscador por nombre (sin tildes ni mayúsculas); con un pequeño retardo para no repintar en cada tecla
+  let searchTimer = null;
+  searchInputEl.addEventListener('input', (e) => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      searchTerm = e.target.value;
+      renderView();
+    }, 120);
+  });
+  searchInputEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') searchInputEl.blur(); // cierra el teclado del móvil
+  });
 
-  searchInput.addEventListener('input', (e) => {
-    const wasEmpty = searchTerm.trim() === '';
-    searchTerm = e.target.value.toLowerCase();
+  window.addEventListener('hashchange', onHashChange);
 
-    if (searchTerm.trim() === '') {
-      activeCategory = savedCategory;
-    } else {
-      if (wasEmpty) {
-        savedCategory = activeCategory;
-      }
-      activeCategory = 'all';
+  // Carta: añadir producto y cambiar de subcategoría (delegación: la lista se vuelve a pintar)
+  contentEl.addEventListener('click', (e) => {
+    const add = e.target.closest('.add');
+    if (add) {
+      const item = menuData[parseInt(add.dataset.i, 10)];
+      if (item) handleAddClick(item);
+      return;
     }
-
-    syncCategoryUI();
-    renderMenu();
+    const sub = e.target.closest('[data-sub]');
+    if (sub) {
+      activeSub = parseInt(sub.dataset.sub, 10) || 0;
+      renderView();
+    }
   });
-
-  sortSelect.addEventListener('change', (e) => {
-    sortOrder = e.target.value;
-    renderMenu();
-  });
-
-  // Botón volver arriba: aparece tras bajar un poco de scroll
-  const btnTop = document.getElementById('btn-top');
-  if (btnTop) {
-    window.addEventListener('scroll', () => {
-      btnTop.classList.toggle('visible', window.scrollY > 600);
-    }, { passive: true });
-    btnTop.addEventListener('click', () => {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    });
-  }
 
   // Carrito: abrir/cerrar
   btnCart.addEventListener('click', openCartDrawer);
@@ -423,101 +374,57 @@ function setupEventListeners() {
       closeOptionModal();
     }
   });
+
+  // Escape cierra el pedido (el modal de opciones tiene su propio Escape)
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && cartDrawer.classList.contains('open') && optionModal.classList.contains('hidden')) {
+      closeCartDrawer();
+    }
+  });
 }
 
-function checkDebugMode() {
-  const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-  const hasDebugParam = new URLSearchParams(window.location.search).has('debug');
-  const showDebugger = isLocal || hasDebugParam;
-  
-  const pipelineContainer = document.querySelector('.pipeline-badge-container');
-  const dataCredit = document.querySelector('.data-credit');
-  
-  if (pipelineContainer) {
-    pipelineContainer.style.display = showDebugger ? 'flex' : 'none';
-  }
-  if (dataCredit) {
-    dataCredit.style.display = showDebugger ? 'block' : 'none';
-  }
-}
 
-// --- DATA PIPELINE (API FETCH) ---
+// --- CARGA DE LA CARTA (Google Sheets publicado) ---
 async function loadData() {
+  errorContainer.classList.add('hidden');
   if (menuData.length === 0) {
     const cartaCacheada = leerCache('carta_cache');
     if (cartaCacheada && cartaCacheada.length > 0) {
       // Carga instantánea: pintamos la última carta guardada mientras sincronizamos
       menuData = cartaCacheada;
-      renderCategories();
-      renderMenu();
-    } else {
-      showSkeletons();
     }
+    renderView();
   }
-  updateStatusIndicator('syncing', 'Sincronizando con Google Sheets...');
-  errorContainer.classList.add('hidden');
-  
+
   const isPublished = SPREADSHEET_ID.startsWith('2PACX');
-  const apiUrl = isPublished 
+  const apiUrl = isPublished
     ? `https://docs.google.com/spreadsheets/d/e/${SPREADSHEET_ID}/pub?output=csv&gid=1419609544`
     : `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:json`;
-  
-  // Update Debugger Details
-  debugSheetId.textContent = SPREADSHEET_ID;
-  debugApiUrl.href = apiUrl;
-  
+
   try {
     const response = await fetchConTimeout(apiUrl, {}, FETCH_TIMEOUT_MS);
     if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
 
-    const textText = await response.text();
-    let parsedData = null;
-    
-    if (isPublished) {
-      parsedData = parseCSVMenu(textText);
-    } else {
-      parsedData = parseGoogleSheetsJSON(textText);
-    }
-    
-    if (parsedData && parsedData.length > 0) {
-      menuData = parsedData;
-      guardarCache('carta_cache', parsedData);
-      updateStatusIndicator('online', 'Data Pipeline: Online (Google Sheets)');
-    } else {
-      throw new Error("No se obtuvieron registros o formato incorrecto.");
-    }
-  } catch (error) {
-    console.warn("Fallo al conectar con Google Sheets API. Motivo:", error.message);
-    debugSheetId.textContent = `${SPREADSHEET_ID.substring(0, 15)}... (sin conexión)`;
+    const text = await response.text();
+    const parsedData = isPublished ? parseCSVMenu(text) : parseGoogleSheetsJSON(text);
 
-    const isDebug = new URLSearchParams(window.location.search).has('debug');
-    if (isDebug) {
-      // Solo en modo debug se muestra la carta de demostración
-      menuData = mockMenuData;
-      updateStatusIndicator('offline', 'Data Pipeline: Fallback Local (Modo Demostración)');
-    } else if (menuData.length > 0) {
-      // Hay caché: seguimos mostrando la última carta guardada
-      updateStatusIndicator('offline', 'Sin conexión: mostrando la última carta guardada');
-      updateDebuggerStats();
-      if (window.lucide) lucide.createIcons();
-      return;
-    } else {
-      // Sin caché ni conexión: error con botón de reintento
-      updateStatusIndicator('offline', 'Data Pipeline: Sin conexión');
-      menuGrid.innerHTML = '';
-      errorContainer.classList.remove('hidden');
-      updateDebuggerStats();
-      if (window.lucide) lucide.createIcons();
-      return;
+    if (!parsedData || parsedData.length === 0) {
+      throw new Error('No se obtuvieron registros o formato incorrecto.');
     }
+    menuData = parsedData;
+    guardarCache('carta_cache', parsedData);
+  } catch (error) {
+    console.warn('Fallo al conectar con Google Sheets. Motivo:', error.message);
+    if (menuData.length > 0) return; // hay copia guardada: seguimos con la última carta
+    // Sin copia ni conexión: error con botón de reintento
+    contentEl.innerHTML = '';
+    errorContainer.classList.remove('hidden');
+    return;
   }
 
-  // Refresh GUI
-  renderCategories();
-  renderMenu();
-  updateDebuggerStats();
-  if (window.lucide) lucide.createIcons(); // Redraw icons
+  renderView();
 }
+
 
 // --- CSV PARSING UTILITIES ---
 function parseCSV(csvText) {
@@ -694,157 +601,168 @@ function escapeHTML(value) {
     .replace(/'/g, '&#39;');
 }
 
-function renderCategories() {
-  // Extract unique categories
-  const categories = ['all', ...new Set(menuData.map(item => item.category).filter(Boolean))];
-  
-  categoryFilters.innerHTML = '';
-  
-  categories.forEach(cat => {
-    const btn = document.createElement('button');
-    btn.className = `filter-btn ${activeCategory === cat ? 'active' : ''}`;
-    btn.textContent = cat === 'all' ? 'Todo' : cat;
-    btn.setAttribute('data-category', cat);
-    
-    btn.addEventListener('click', () => {
-      if (searchTerm.trim() !== '') {
-        const searchInput = document.getElementById('search-input');
-        searchInput.value = '';
-        searchTerm = '';
-        savedCategory = cat;
-      }
-      activeCategory = cat;
-      syncCategoryUI();
-      renderMenu();
+// --- VISTAS ---
+
+// Bloques de la portada: cada uno agrupa varias categorías de la hoja (que pasan a ser pestañas).
+// Las categorías nuevas que no estén aquí aparecen solas en un bloque "Otros".
+const MACROS = [
+  { id: 'cafes', name: 'Cafés e infusiones', cats: ['Cafés', 'Chai', 'Infusiones'] },
+  { id: 'cervezas', name: 'Cervezas', cats: ['Cerveza'] },
+  { id: 'refrescos', name: 'Refrescos y zumos', cats: ['Refrescos', 'Batidos y Zumos', 'Té Frío'] },
+  { id: 'copas', name: 'Copas', cats: ['Ron', 'Whisky', 'Ginebra', 'Vodka', 'Licores'] },
+  { id: 'cocteles', name: 'Cócteles y vinos', cats: ['Cocteles', 'Coctel del Dia', 'Vinos'] }
+];
+const ETIQUETAS_CATEGORIA = {
+  'cerveza': 'Cervezas', 'cocteles': 'Cócteles', 'coctel del dia': 'Cóctel del día',
+  'te frio': 'Té frío', 'batidos y zumos': 'Zumos y batidos'
+};
+
+function etiquetaCategoria(cat) {
+  return ETIQUETAS_CATEGORIA[normalizeText(cat)] || cat;
+}
+
+function buildGroups() {
+  const porCategoria = new Map();
+  menuData.forEach(item => {
+    const cat = item.category || 'Otros';
+    if (!porCategoria.has(cat)) porCategoria.set(cat, []);
+    porCategoria.get(cat).push(item);
+  });
+
+  const usadas = new Set();
+  const groups = [];
+  MACROS.forEach(m => {
+    const subs = [];
+    m.cats.forEach(nombre => {
+      porCategoria.forEach((items, cat) => {
+        if (!usadas.has(cat) && normalizeText(cat) === normalizeText(nombre)) {
+          usadas.add(cat);
+          subs.push({ cat: cat, label: etiquetaCategoria(cat), items: items });
+        }
+      });
     });
-    
-    categoryFilters.appendChild(btn);
+    if (subs.length) groups.push({ id: m.id, name: m.name, subs: subs });
   });
-}
 
-function syncCategoryUI() {
-  document.querySelectorAll('.filter-btn').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.category === activeCategory);
-  });
-}
-
-function renderMenu() {
-  menuGrid.innerHTML = '';
-  
-  // Filter by category
-  let filteredData = activeCategory === 'all' 
-    ? [...menuData] 
-    : menuData.filter(item => item.category === activeCategory);
-  
-  // Filter by search term
-  if (searchTerm.trim() !== '') {
-    const normalize = (str) => String(str ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    filteredData = filteredData.filter(item => 
-      normalize(item.name).includes(normalize(searchTerm)) ||
-      (item.description && normalize(item.description).includes(normalize(searchTerm)))
-    );
+  const sobrantes = [...porCategoria.keys()].filter(c => !usadas.has(c));
+  if (sobrantes.length) {
+    groups.push({
+      id: 'otros', name: 'Otros',
+      subs: sobrantes.map(cat => ({ cat: cat, label: etiquetaCategoria(cat), items: porCategoria.get(cat) }))
+    });
   }
-  
-  // Sort
-  filteredData.sort((a, b) => {
-    if (sortOrder === 'price-asc') {
-      const priceA = typeof a.price === 'number' ? a.price : parseFloat(String(a.price).replace(',', '.')) || 0;
-      const priceB = typeof b.price === 'number' ? b.price : parseFloat(String(b.price).replace(',', '.')) || 0;
-      return priceA - priceB;
-    } else if (sortOrder === 'name-asc') {
-      return String(a.name).localeCompare(String(b.name), 'es');
-    }
-    return 0;
-  });
-    
-  if (filteredData.length === 0) {
-    const message = searchTerm ? `No hay resultados para "${escapeHTML(searchTerm)}"` : 'No hay platos disponibles en esta categoría en este momento.';
-    menuGrid.innerHTML = `
-      <div class="error-container">
-        <i data-lucide="coffee" class="error-icon" style="color: var(--primary)"></i>
-        <h2>Sin resultados</h2>
-        <p>${message}</p>
+  groups.forEach(g => { g.count = g.subs.reduce((a, s) => a + s.items.length, 0); });
+  return groups;
+}
+
+function priceText(price) {
+  return typeof price === 'number' ? price.toFixed(2).replace('.', ',') + ' €' : escapeHTML(price);
+}
+
+function productosTexto(n) {
+  return n + (n === 1 ? ' producto' : ' productos');
+}
+
+function rowHTML(item, mostrarCategoria) {
+  const idx = menuData.indexOf(item);
+  const disponible = item.available !== false;
+  const dibujo = window.Ilus ? window.Ilus.forItem(item) : '';
+  const descripcion = item.description && String(item.description).trim() !== ''
+    ? `<p class="ds">${escapeHTML(item.description)}</p>` : '';
+  const categoria = mostrarCategoria ? `<p class="cn">${escapeHTML(etiquetaCategoria(item.category))}</p>` : '';
+  let fin = `<span class="pr">${priceText(item.price)}</span>`;
+  if (!disponible) {
+    fin += '<span class="tag">Agotado</span>';
+  } else if (ordersEnabled) {
+    fin += `<button type="button" class="add" data-i="${idx}" aria-label="Añadir ${escapeHTML(item.name)} al pedido">+</button>`;
+  }
+  return `<article class="row${disponible ? '' : ' off'}">
+    <div class="coaster" aria-hidden="true">${dibujo}</div>
+    <div><h3 class="nm">${escapeHTML(item.name)}</h3>${descripcion}${categoria}</div>
+    <div class="end">${fin}</div>
+  </article>`;
+}
+
+function homeHTML(groups) {
+  return groups.map((g, i) => `
+    <a class="blk${i % 2 === 1 ? ' red' : ''}" href="#${escapeHTML(g.id)}">
+      <div class="in">
+        <div><h2>${escapeHTML(g.name)}</h2><p>${productosTexto(g.count)}</p></div>
+        <div class="coaster" aria-hidden="true">${window.Ilus ? window.Ilus.forMacro(g.id) : ''}</div>
       </div>
-    `;
-    if (window.lucide) lucide.createIcons();
+    </a>`).join('');
+}
+
+function categoryHTML(g) {
+  if (activeSub >= g.subs.length) activeSub = 0;
+  const sub = g.subs[activeSub];
+  const tabs = g.subs.length > 1
+    ? `<div class="tabs" role="group" aria-label="Subcategorías">${g.subs.map((s, i) =>
+        `<button type="button" data-sub="${i}" aria-pressed="${i === activeSub}">${escapeHTML(s.label)}</button>`).join('')}</div>`
+    : '';
+  return `<div class="in page">
+    <a class="back" href="#inicio">‹ Carta</a>
+    <div class="cat-head"><h1 id="page-title" tabindex="-1">${escapeHTML(g.name)}</h1><p>${productosTexto(g.count)}</p></div>
+    ${tabs}
+    ${sub.items.map(item => rowHTML(item, false)).join('')}
+  </div>`;
+}
+
+function resultsHTML(q) {
+  const encontrados = menuData
+    .filter(item => normalizeText(item.name).includes(q))
+    .sort((a, b) => {
+      const aEmpieza = normalizeText(a.name).startsWith(q) ? 0 : 1;
+      const bEmpieza = normalizeText(b.name).startsWith(q) ? 0 : 1;
+      return aEmpieza - bEmpieza || String(a.name).localeCompare(String(b.name), 'es');
+    });
+  const titulo = encontrados.length
+    ? `<h1>${encontrados.length === 1 ? '1 resultado' : encontrados.length + ' resultados'}</h1>`
+    : '<h1>Sin resultados</h1>';
+  const cuerpo = encontrados.length
+    ? encontrados.map(item => rowHTML(item, true)).join('')
+    : `<p class="empty">No hay nada que se llame «${escapeHTML(searchTerm.trim())}». Prueba con otra palabra o mira la carta por categorías.</p>`;
+  return `<div class="in page"><div class="cat-head">${titulo}</div>${cuerpo}</div>`;
+}
+
+function renderView() {
+  const q = normalizeText(searchTerm);
+  const enInicio = route === 'inicio';
+
+  if (menuData.length === 0) {
+    heroEl.classList.toggle('hidden', !enInicio);
+    contentEl.innerHTML = errorContainer.classList.contains('hidden')
+      ? '<div class="in loading" aria-hidden="true"><i></i><i></i><i></i></div>' : '';
     return;
   }
 
-  filteredData.forEach(item => {
-    const card = document.createElement('article');
-    const isAvailable = item.available !== false;
-    card.className = `menu-card${isAvailable ? '' : ' card-unavailable'}`;
+  const groups = buildGroups();
+  let grupo = groups.find(g => g.id === route);
+  if (!enInicio && !grupo) {
+    route = 'inicio';
+    grupo = null;
+  }
+  const home = route === 'inicio';
 
-    // Price formatter
-    const formattedPrice = typeof item.price === 'number'
-      ? `${item.price.toFixed(2)}€`
-      : `${escapeHTML(item.price)}`;
-
-    // Image structure
-    let imageHTML = `
-      <div class="card-image-placeholder">
-        <i data-lucide="glass-water"></i>
-      </div>
-    `;
-
-    // Solo se aceptan URLs http(s) para la imagen (evita javascript: y HTML inyectado)
-    const rawImageUrl = item.imageUrl ? String(item.imageUrl).trim() : '';
-    if (/^https?:\/\//i.test(rawImageUrl)) {
-      imageHTML = `
-        <img src="${escapeHTML(rawImageUrl)}" alt="${escapeHTML(item.name)}" class="card-image" loading="lazy" onerror="this.onerror=null; this.parentElement.innerHTML='<div class=&quot;card-image-placeholder&quot;><i data-lucide=&quot;image-off&quot;></i></div>'; if (window.lucide) lucide.createIcons();">
-      `;
-    }
-
-    const descriptionHTML = item.description && String(item.description).trim() !== ''
-      ? `<p class="card-description">${escapeHTML(item.description)}</p>`
-      : '';
-
-    let footerHTML = '';
-    if (!isAvailable) {
-      footerHTML = `<div class="card-footer"><span class="badge-agotado">Agotado</span></div>`;
-    } else if (ordersEnabled) {
-      footerHTML = `<div class="card-footer"><button class="btn-add-cart" type="button"><i data-lucide="plus"></i><span>Añadir</span></button></div>`;
-    }
-
-    card.innerHTML = `
-      <div class="card-image-container">
-        ${imageHTML}
-        <span class="card-badge">${escapeHTML(item.category)}</span>
-      </div>
-      <div class="card-body">
-        <div class="card-header-row">
-          <h2 class="card-title">${escapeHTML(item.name)}</h2>
-          <span class="card-price">${formattedPrice}</span>
-        </div>
-        ${descriptionHTML}
-        ${footerHTML}
-      </div>
-    `;
-
-    if (isAvailable && ordersEnabled) {
-      card.querySelector('.btn-add-cart').addEventListener('click', () => handleAddClick(item));
-    }
-
-    menuGrid.appendChild(card);
-  });
-
-  if (window.lucide) lucide.createIcons();
+  heroEl.classList.toggle('hidden', !(home && !q));
+  if (q) {
+    contentEl.innerHTML = resultsHTML(q);
+    document.title = 'Buscar · Atlantida Cafe';
+  } else if (home) {
+    contentEl.innerHTML = homeHTML(groups);
+    document.title = 'Atlantida Cafe · Café, cañas y copas en El Torcal, Málaga';
+  } else {
+    contentEl.innerHTML = categoryHTML(grupo);
+    document.title = grupo.name + ' · Atlantida Cafe';
+  }
 }
 
-function showSkeletons() {
-  menuGrid.innerHTML = Array(3).fill(0).map(() => `
-    <div class="menu-item-skeleton">
-      <div class="skeleton-image"></div>
-      <div class="skeleton-info">
-        <div class="skeleton-title-row">
-          <div class="skeleton-line title"></div>
-          <div class="skeleton-line price"></div>
-        </div>
-        <div class="skeleton-line desc"></div>
-        <div class="skeleton-line desc short"></div>
-      </div>
-    </div>
-  `).join('');
+// El botón del pedido solo aparece cuando hay algo en el carrito y los pedidos están activos
+function syncCartButton() {
+  const count = cart.reduce((sum, l) => sum + l.quantity, 0);
+  const visible = ordersEnabled && count > 0;
+  btnCart.classList.toggle('hidden', !visible);
+  document.body.classList.toggle('has-cart', visible);
 }
 
 // --- CARRITO Y PEDIDOS ---
@@ -936,7 +854,9 @@ function renderCart() {
   guardarCarrito();
   const count = cart.reduce((sum, l) => sum + l.quantity, 0);
   cartCountEl.textContent = count;
-  btnCart.classList.toggle('has-items', count > 0);
+  const etiquetaCantidad = document.getElementById('cart-count-label');
+  if (etiquetaCantidad) etiquetaCantidad.textContent = count === 1 ? 'artículo' : 'artículos';
+  syncCartButton();
 
   if (cart.length === 0) {
     cartItemsEl.innerHTML = '<p class="cart-empty" id="cart-empty">Tu carrito está vacío.</p>';
@@ -958,16 +878,15 @@ function renderCart() {
         <button class="btn-qty" data-idx="${idx}" data-action="dec" aria-label="Quitar una unidad">-</button>
         <span class="cart-line-qty">${line.quantity}</span>
         <button class="btn-qty" data-idx="${idx}" data-action="inc" aria-label="Añadir una unidad">+</button>
-        <button class="btn-remove-line" data-idx="${idx}" aria-label="Quitar producto"><i data-lucide="x"></i></button>
+        <button class="btn-remove-line" data-idx="${idx}" aria-label="Quitar producto">×</button>
       </div>
     </div>
   `;
   }).join('');
 
   const total = cart.reduce((sum, l) => sum + (l.price * l.quantity), 0);
-  cartTotalRow.textContent = `Total aprox: ${total.toFixed(2)}€`;
+  cartTotalRow.textContent = `Total aprox: ${total.toFixed(2).replace('.', ',')} €`;
 
-  if (window.lucide) lucide.createIcons();
 }
 
 function openCartDrawer() {
@@ -976,6 +895,8 @@ function openCartDrawer() {
   cartDrawer.classList.remove('hidden');
   cartDrawer.classList.add('open');
   cartDrawer.setAttribute('aria-hidden', 'false');
+  lastFocusedBeforeCart = document.activeElement;
+  setTimeout(() => btnCloseCart.focus(), 50);
 }
 
 function closeCartDrawer() {
@@ -984,6 +905,7 @@ function closeCartDrawer() {
   setTimeout(() => {
     cartOverlay.classList.add('hidden');
     cartDrawer.classList.add('hidden');
+    if (lastFocusedBeforeCart && lastFocusedBeforeCart.focus) lastFocusedBeforeCart.focus();
   }, 350);
 }
 
@@ -1068,24 +990,7 @@ async function submitOrder() {
   }
 
   btnSubmitOrder.disabled = false;
-  btnSubmitOrder.innerHTML = '<i data-lucide="send"></i><span>Enviar pedido</span>';
-  if (window.lucide) lucide.createIcons();
-}
-
-// --- UTILS & PIPELINE VISUALIZATIONS ---
-
-function updateStatusIndicator(state, text) {
-  connectionStatusDot.className = 'status-indicator';
-  connectionStatusDot.classList.add(`status-${state}`);
-  connectionStatusText.textContent = text;
-}
-
-function updateDebuggerStats() {
-  const now = new Date();
-  const timeString = now.toLocaleTimeString();
-  
-  debugLastSync.textContent = timeString;
-  debugRowsCount.textContent = menuData.length;
+  btnSubmitOrder.innerHTML = '<span>Enviar pedido</span>';
 }
 
 // --- CONFIG INGESTION (GOOGLE SHEETS SHEET2) ---
@@ -1109,17 +1014,14 @@ function applyOrdersEnabledUI(prevOrdersEnabled) {
   if (ordersDisabledText) {
     ordersDisabledText.textContent = ordersDisabledMessage;
   }
-  if (btnCart) {
-    btnCart.classList.toggle('hidden', !ordersEnabled);
-  }
+  syncCartButton();
   if (!ordersEnabled) {
     if (cartDrawer && cartDrawer.classList.contains('open')) closeCartDrawer();
     if (optionModal && !optionModal.classList.contains('hidden')) closeOptionModal();
   }
   if (prevOrdersEnabled !== ordersEnabled && menuData.length > 0) {
-    renderMenu();
+    renderView();
   }
-  if (window.lucide) lucide.createIcons();
 }
 
 // Aplica una pareja clave/valor de la pestaña Config (enlaces, horarios o estado de pedidos)
@@ -1252,115 +1154,123 @@ async function loadConfig() {
   }
 }
 
+
 function updateActionButtons() {
-  const btnLocation = document.getElementById('btn-location');
-  const btnReservations = document.getElementById('btn-reservations');
-  const btnReviews = document.getElementById('btn-reviews');
-  
-  if (btnLocation && configLinks.google_maps_url) btnLocation.href = configLinks.google_maps_url;
-  if (btnReservations && configLinks.instagram_url) btnReservations.href = configLinks.instagram_url;
-  if (btnReviews && configLinks.reviews_url) btnReviews.href = configLinks.reviews_url;
+  document.querySelectorAll('[data-link]').forEach(a => {
+    const tipo = a.dataset.link;
+    const url = tipo === 'maps' ? configLinks.google_maps_url
+      : tipo === 'instagram' ? configLinks.instagram_url
+      : configLinks.reviews_url;
+    if (url) a.href = url;
+  });
 }
 
-// --- WIDGET DE ESTADO ABIERTO/CERRADO ---
-function initStatusWidget() {
-  const widget = document.getElementById('status-widget');
-  if (!widget) return;
-  
-  const { isOpen, nextOpenInfo } = checkOpenStatus();
-  
-  widget.className = `status-widget ${isOpen ? 'open' : 'closed'}`;
-  
-  const text = widget.querySelector('.status-text');
-  if (text) {
-    if (isOpen) {
-      text.textContent = "Estamos abiertos. Te esperamos en Atlantida Café";
-    } else {
-      text.textContent = nextOpenInfo;
-    }
-  }
+// --- ESTADO ABIERTO / CERRADO (luz verde o roja) Y HORARIOS ---
+const NOMBRES_DIA = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+
+function aMinutos(hora) {
+  const [h, m] = hora.split(':').map(Number);
+  return h * 60 + m;
 }
 
-function checkOpenStatus() {
-  const now = new Date();
-  const day = now.getDay(); // 0-6 (0: Domingo, 1: Lunes...)
-  const hour = now.getHours();
-  const minute = now.getMinutes();
-  const currentTime = hour * 60 + minute; // Tiempo actual en minutos desde medianoche
-  
+// Horario de una fecha concreta: el del Sheet/respaldo o, los domingos de diciembre, el especial.
+function scheduleFor(fecha) {
+  const dia = fecha.getDay();
+  if (openingHours[dia]) return openingHours[dia];
+  if (dia === 0 && fecha.getMonth() === 11) return DOMINGO_DICIEMBRE;
+  return null;
+}
+
+function checkOpenStatus(now = new Date()) {
+  const actual = now.getHours() * 60 + now.getMinutes();
+  const ayer = new Date(now);
+  ayer.setDate(ayer.getDate() - 1);
+  const horarioAyer = scheduleFor(ayer);
+  const horarioHoy = scheduleFor(now);
+
   let isOpen = false;
-  let nextOpenInfo = "";
-  
-  const yesterday = (day + 6) % 7;
-  const todaySchedule = openingHours[day];
-  const yesterdaySchedule = openingHours[yesterday];
-  
-  // 1. Comprobar si el turno de ayer cruzó la medianoche y sigue activo hoy
-  if (yesterdaySchedule) {
-    const [yOpenH, yOpenM] = yesterdaySchedule.open.split(':').map(Number);
-    const [yCloseH, yCloseM] = yesterdaySchedule.close.split(':').map(Number);
-    
-    const yOpenMin = yOpenH * 60 + yOpenM;
-    const yCloseMin = yCloseH * 60 + yCloseM;
-    
-    if (yCloseMin < yOpenMin) {
-      // Cruzó la medianoche (ej: abre 16:00 y cierra 02:00)
-      // En el nuevo día, el horario activo de ayer es de 00:00 a 02:00 (yCloseMin)
-      if (currentTime < yCloseMin) {
-        isOpen = true;
-      }
+  let until = '';
+
+  // El turno de ayer puede cruzar la medianoche (abre 16:00, cierra 02:00) y seguir abierto de madrugada
+  if (horarioAyer && aMinutos(horarioAyer.close) < aMinutos(horarioAyer.open) && actual < aMinutos(horarioAyer.close)) {
+    isOpen = true;
+    until = horarioAyer.close;
+  }
+
+  if (!isOpen && horarioHoy) {
+    const abre = aMinutos(horarioHoy.open);
+    const cierra = aMinutos(horarioHoy.close);
+    const dentro = cierra > abre ? (actual >= abre && actual < cierra) : actual >= abre;
+    if (dentro) {
+      isOpen = true;
+      until = horarioHoy.close;
     }
   }
-  
-  // 2. Comprobar el turno de hoy
-  if (!isOpen && todaySchedule) {
-    const [tOpenH, tOpenM] = todaySchedule.open.split(':').map(Number);
-    const [tCloseH, tCloseM] = todaySchedule.close.split(':').map(Number);
-    
-    const tOpenMin = tOpenH * 60 + tOpenM;
-    const tCloseMin = tCloseH * 60 + tCloseM;
-    
-    if (tCloseMin > tOpenMin) {
-      // Horario normal dentro del mismo día
-      if (currentTime >= tOpenMin && currentTime < tCloseMin) {
-        isOpen = true;
-      }
-    } else {
-      // Horario que cruza la medianoche
-      if (currentTime >= tOpenMin || currentTime < tCloseMin) {
-        isOpen = true;
-      }
-    }
-  }
-  
-  // 3. Si está cerrado, calcular cuándo abre
+
+  let next = '';
   if (!isOpen) {
-    // ¿Abre más tarde hoy?
-    if (todaySchedule) {
-      const [tOpenH, tOpenM] = todaySchedule.open.split(':').map(Number);
-      const tOpenMin = tOpenH * 60 + tOpenM;
-      if (currentTime < tOpenMin) {
-        nextOpenInfo = `Cerrado. Abrimos hoy a las ${todaySchedule.open}`;
-      }
-    }
-    
-    // Si no abre hoy o ya pasó la hora, buscar el próximo día con horario disponible
-    if (!nextOpenInfo) {
-      const dayNames = ["el Domingo", "el Lunes", "el Martes", "el Miércoles", "el Jueves", "el Viernes", "el Sábado"];
+    if (horarioHoy && actual < aMinutos(horarioHoy.open)) {
+      next = `Abrimos hoy a las ${horarioHoy.open}`;
+    } else {
       for (let i = 1; i <= 7; i++) {
-        const nextDay = (day + i) % 7;
-        const nextSchedule = openingHours[nextDay];
-        if (nextSchedule) {
-          nextOpenInfo = `Cerrado. Abrimos ${dayNames[nextDay]} a las ${nextSchedule.open}`;
+        const fecha = new Date(now);
+        fecha.setDate(fecha.getDate() + i);
+        const horario = scheduleFor(fecha);
+        if (horario) {
+          const cuando = i === 1 ? 'mañana' : `el ${NOMBRES_DIA[fecha.getDay()]}`;
+          next = `Abrimos ${cuando} a las ${horario.open}`;
           break;
         }
       }
     }
-    
-    if (!nextOpenInfo) {
-      nextOpenInfo = "Cerrado temporalmente";
-    }
   }
-  
-  return { isOpen, nextOpenInfo };
+  return { isOpen, until, next };
 }
+
+function initStatusWidget() {
+  const widget = document.getElementById('status-widget');
+  if (widget) {
+    const { isOpen, until, next } = checkOpenStatus();
+    widget.className = `status ${isOpen ? 'open' : 'closed'}`;
+    widget.querySelector('.word').textContent = isOpen ? 'Abierto' : 'Cerrado';
+    widget.querySelector('.sub').textContent = isOpen ? `hasta las ${until}` : (next || 'por ahora');
+  }
+  renderHorarios();
+}
+
+// Lista de horarios agrupando días seguidos con el mismo horario ("Lunes a jueves", "Viernes y sábado"...)
+function renderHorarios(now = new Date()) {
+  const orden = [1, 2, 3, 4, 5, 6, 0];
+  const dias = orden.map(d => {
+    const horario = openingHours[d];
+    if (horario) return { d, valor: `${horario.open} a ${horario.close}` };
+    if (d === 0 && now.getMonth() === 11) {
+      return { d, valor: TEXTO_DOMINGO_DICIEMBRE, especial: true, extra: `${DOMINGO_DICIEMBRE.open} a ${DOMINGO_DICIEMBRE.close}` };
+    }
+    return { d, valor: 'Cerrado' };
+  });
+
+  const grupos = [];
+  dias.forEach(dia => {
+    const ultimo = grupos[grupos.length - 1];
+    if (ultimo && !dia.especial && !ultimo.especial && ultimo.valor === dia.valor) ultimo.dias.push(dia.d);
+    else grupos.push({ dias: [dia.d], valor: dia.valor, especial: dia.especial, extra: dia.extra });
+  });
+
+  const nombre = d => NOMBRES_DIA[d].charAt(0).toUpperCase() + NOMBRES_DIA[d].slice(1);
+  const etiqueta = g => {
+    if (g.dias.length === 1) return nombre(g.dias[0]);
+    const primero = nombre(g.dias[0]);
+    const ultimo = NOMBRES_DIA[g.dias[g.dias.length - 1]];
+    return g.dias.length === 2 ? `${primero} y ${ultimo}` : `${primero} a ${ultimo}`;
+  };
+
+  const html = grupos.map(g =>
+    `<dt>${escapeHTML(etiqueta(g))}</dt><dd${g.especial ? ' class="special"' : ''}>${escapeHTML(g.valor)}${g.extra ? `<small>${escapeHTML(g.extra)}</small>` : ''}</dd>`
+  ).join('');
+  ['hours-hero', 'hours-foot'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = html;
+  });
+}
+

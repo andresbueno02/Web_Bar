@@ -10,7 +10,7 @@ window.COMANDAS_CONFIG = (function () {
     // Mesas 0-21 (las de los QR) más la barra.
     MESAS: (function () { var m = []; for (var i = 0; i <= 21; i++) m.push(String(i)); m.push('Barra'); return m; })(),
     // Orden de las categorías en la barra de chips (las que no estén aquí van al final, en el orden de la hoja).
-    CAT_ORDER: ['Cafés', 'Cerveza', 'Refrescos', 'Ron', 'Whisky', 'Ginebra', 'Vodka', 'Licores', 'Batidos y Zumos', 'Té Frío', 'Chai', 'Infusiones', 'Cocteles', 'Vinos', 'Coctel del Dia'],
+    CAT_ORDER: ['Cafés', 'Chai', 'Infusiones', 'Cerveza', 'Refrescos', 'Batidos y Zumos', 'Té Frío', 'Ron', 'Whisky', 'Ginebra', 'Vodka', 'Licores', 'Cocteles', 'Coctel del Dia', 'Vinos', 'Dulces'],
     POLL_MS: 8000,
     FETCH_TIMEOUT_MS: 25000,
     MAX_CANTIDAD_LINEA: 20

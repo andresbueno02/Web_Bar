@@ -117,12 +117,17 @@
   /* ---------- opciones de producto (igual que la web de clientes) ---------- */
   var COFFEE_EXCL = ['cafe bombon', 'colacao', 'descafeinado de sobre'];
   var TIPOS = ['Solo', 'Cortado', 'Mitad', 'Sombra', 'Nube', 'Manchado'];
+  var LECHES_INFUSION = ['Agua', 'Leche', 'Leche sin lactosa', 'Leche vegetal'];
+  var LECHES_CHAI = ['Leche', 'Leche sin lactosa', 'Leche vegetal'];
+  var esCapuchino = function (it) { return /capuch/.test(norm(it.name)); }; // siempre es igual: no pide tipo de café
   var AZUCAR = ['Sin azúcar', 'Azúcar', 'Sacarina', 'Azúcar moreno'];
   function kindOf(it) {
     var c = norm(it.custom);
     if (c === 'cafe' || c === 'cafes') return 'cafe';
     var cat = norm(it.cat);
     if ((cat === 'cafes' || cat === 'cafe') && COFFEE_EXCL.indexOf(norm(it.name)) === -1) return 'cafe';
+    if (cat === 'infusiones') return 'infusion';
+    if (cat === 'chai') return 'chai';
     if (it.custom) {
       var pool = S.menu.filter(function (p) { return p.cat === it.custom && avail(p); });
       if (pool.length) return 'mix';
@@ -270,8 +275,11 @@
   function optSheet() {
     var o = S.opt, it = o.item, g = '';
     if (o.kind === 'cafe') {
-      g += '<div class="grp"><h3 class="sec">Tipo</h3><div class="opts">' + TIPOS.map(function (t) { return chipB('tipo', t, o.tipo === t); }).join('') + '</div></div>' +
-        '<div class="tg">' + togB('desc', 'Descafeinado', o.desc) + togB('lac', 'Sin lactosa', o.lac) + '</div>' +
+      g += (o.noTipo ? '' : '<div class="grp"><h3 class="sec">Tipo</h3><div class="opts">' + TIPOS.map(function (t) { return chipB('tipo', t, o.tipo === t); }).join('') + '</div></div>') +
+        '<div class="tg">' + togB('desc', 'Descafeinado', o.desc) + togB('lac', 'Sin lactosa', o.lac) + togB('veg', 'Leche vegetal', o.veg) + '</div>' +
+        '<div class="grp"><h3 class="sec">Azúcar</h3><div class="opts">' + AZUCAR.map(function (t) { return chipB('azucar', t, o.azucar === t); }).join('') + '</div></div>';
+    } else if (o.kind === 'infusion' || o.kind === 'chai') {
+      g += '<div class="grp"><h3 class="sec">Con</h3><div class="opts">' + (o.kind === 'chai' ? LECHES_CHAI : LECHES_INFUSION).map(function (t) { return chipB('leche', t, o.leche === t); }).join('') + '</div></div>' +
         '<div class="grp"><h3 class="sec">Azúcar</h3><div class="opts">' + AZUCAR.map(function (t) { return chipB('azucar', t, o.azucar === t); }).join('') + '</div></div>';
     } else if (o.kind === 'mix') {
       var pool = S.menu.filter(function (p) { return p.cat === it.custom && avail(p); });
@@ -303,7 +311,7 @@
     var t = $('#toast'); t.textContent = msg; t.hidden = false;
     clearTimeout(toast.h); toast.h = setTimeout(function () { t.hidden = true; }, 2600);
   }
-  function openSheet(name) { S.sheet = name; renderSheet(); }
+  function openSheet(name) { $('#toast').hidden = true; S.sheet = name; renderSheet(); }
   function closeSheet() { S.sheet = null; renderSheet(); render(); }
 
   /* ---------- sincronización ---------- */
@@ -395,18 +403,24 @@
       if (!avail(it)) { toast(it.name + ' está agotado'); return; }
       var k = kindOf(it);
       if (k === 'plain') { addLine(it, '', 1); render(); return; }
-      S.opt = { item: it, kind: k, tipo: '', desc: false, lac: false, azucar: 'Sin azúcar', mixer: '', qty: 1, error: '' };
+      S.opt = { item: it, kind: k, tipo: '', desc: false, lac: false, veg: false, azucar: 'Sin azúcar', mixer: '', leche: k === 'chai' ? 'Leche' : 'Agua', noTipo: k === 'cafe' && esCapuchino(it), qty: 1, error: '' };
       openSheet('opt');
     },
     pick: function (d) { S.opt[d.g] = d.v; S.opt.error = ''; renderSheet(); },
-    tog: function (d) { S.opt[d.g] = !S.opt[d.g]; renderSheet(); },
+    tog: function (d) {
+      S.opt[d.g] = !S.opt[d.g];
+      if (S.opt[d.g] && d.g === 'lac') S.opt.veg = false;   // una sola leche alternativa
+      if (S.opt[d.g] && d.g === 'veg') S.opt.lac = false;
+      renderSheet();
+    },
     oq: function (d) { S.opt.qty = Math.max(1, Math.min(CFG.MAX_CANTIDAD_LINEA, S.opt.qty + (+d.d))); renderSheet(); },
     oadd: function () {
       var o = S.opt, op = '';
       if (o.kind === 'cafe') {
-        if (!o.tipo) { o.error = 'Elige qué tipo de café.'; renderSheet(); return; }
-        op = [o.tipo, o.desc ? 'Descafeinado' : '', o.lac ? 'Sin lactosa' : '', o.azucar].filter(Boolean).join(', ');
-      } else if (o.kind === 'mix') op = o.mixer;
+        if (!o.noTipo && !o.tipo) { o.error = 'Elige qué tipo de café.'; renderSheet(); return; }
+        op = [o.noTipo ? '' : o.tipo, o.desc ? 'Descafeinado' : '', o.lac ? 'Sin lactosa' : o.veg ? 'Leche vegetal' : '', o.azucar].filter(Boolean).join(', ');
+      } else if (o.kind === 'infusion' || o.kind === 'chai') op = [o.leche, o.azucar].join(', ');
+      else if (o.kind === 'mix') op = o.mixer;
       addLine(o.item, op, o.qty); S.sheet = null; renderSheet(); render(); toast('Añadido: ' + o.item.name);
     },
     cart: function () { openSheet('cart'); },

@@ -610,7 +610,9 @@ const MACROS = [
   { id: 'cervezas', name: 'Cervezas', cats: ['Cerveza'] },
   { id: 'refrescos', name: 'Refrescos y zumos', cats: ['Refrescos', 'Batidos y Zumos', 'Té Frío'] },
   { id: 'copas', name: 'Copas', cats: ['Ron', 'Whisky', 'Ginebra', 'Vodka', 'Licores'] },
-  { id: 'cocteles', name: 'Cócteles y vinos', cats: ['Cocteles', 'Coctel del Dia', 'Vinos'] }
+  { id: 'cocteles', name: 'Cócteles y vinos', cats: ['Cocteles', 'Coctel del Dia', 'Vinos'] },
+  // Se muestra siempre; mientras no haya productos en la hoja enseña el mensaje (categoría «Dulces» en el Sheet)
+  { id: 'dulces', name: 'Dulces', cats: ['Dulces'], mensaje: 'Consulta los dulces del día' }
 ];
 const ETIQUETAS_CATEGORIA = {
   'cerveza': 'Cervezas', 'cocteles': 'Cócteles', 'coctel del dia': 'Cóctel del día',
@@ -642,6 +644,7 @@ function buildGroups() {
       });
     });
     if (subs.length) groups.push({ id: m.id, name: m.name, subs: subs });
+    else if (m.mensaje) groups.push({ id: m.id, name: m.name, subs: [], mensaje: m.mensaje });
   });
 
   const sobrantes = [...porCategoria.keys()].filter(c => !usadas.has(c));
@@ -687,13 +690,19 @@ function homeHTML(groups) {
   return groups.map((g, i) => `
     <a class="blk${i % 2 === 1 ? ' red' : ''}" href="#${escapeHTML(g.id)}">
       <div class="in">
-        <div><h2>${escapeHTML(g.name)}</h2><p>${productosTexto(g.count)}</p></div>
+        <div><h2>${escapeHTML(g.name)}</h2><p>${g.count ? productosTexto(g.count) : escapeHTML(g.mensaje || '')}</p></div>
         <div class="coaster" aria-hidden="true">${window.Ilus ? window.Ilus.forMacro(g.id) : ''}</div>
       </div>
     </a>`).join('');
 }
 
 function categoryHTML(g) {
+  if (!g.subs.length) {
+    return `<div class="in page">
+      <a class="back" href="#inicio">‹ Carta</a>
+      <div class="cat-head"><h1 id="page-title" tabindex="-1">${escapeHTML(g.name)}</h1><p>${escapeHTML(g.mensaje || '')}</p></div>
+    </div>`;
+  }
   if (activeSub >= g.subs.length) activeSub = 0;
   const sub = g.subs[activeSub];
   const tabs = g.subs.length > 1

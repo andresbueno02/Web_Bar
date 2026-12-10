@@ -131,6 +131,17 @@ function cervezaArt(n){
 }
 function scaleFor(name){var n=name.toLowerCase();return /^caña/.test(n)?.8:/^copa alh/.test(n)?.9:/^tanque/.test(n)?1.12:1}
 
+  /* dulces: magdalena con cereza */
+  SPRITE += '<symbol id="dulce" viewBox="0 0 200 200"><g stroke="#1B2A22" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">' +
+    '<ellipse cx="100" cy="174" rx="64" ry="9" fill="#F3F4EE"/>' +
+    '<path d="M64 112 L136 112 L126 164 Q125 168 120 168 L80 168 Q75 168 74 164 Z" fill="#B3392B"/>' +
+    '<path d="M84 114 L88 166 M100 114 L100 167 M116 114 L112 166" stroke="#F3F4EE" stroke-width="3" fill="none"/>' +
+    '<path d="M58 114 Q52 94 78 92 L122 92 Q148 94 142 114 Z" fill="#D6A23E"/>' +
+    '<path d="M66 94 Q62 76 88 74 L112 74 Q138 76 134 94 Z" fill="#F3F4EE"/>' +
+    '<path d="M82 76 Q80 58 100 56 Q120 58 118 76 Z" fill="#F3F4EE"/>' +
+    '<path d="M100 48 Q104 36 112 32" fill="none" stroke-width="3"/><circle cx="100" cy="50" r="9" fill="#B3392B"/>' +
+    '</g></symbol>';
+
   function norm(s) { return String(s == null ? '' : s).trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
 
   /* categoría de la hoja -> dibujo */
@@ -145,6 +156,7 @@ function scaleFor(name){var n=name.toLowerCase();return /^caña/.test(n)?.8:/^co
     if (cat === 'te frio') return teaFrio(n);
     var spirits = { ron: 'Ron', whisky: 'Whisky', ginebra: 'Ginebra', vodka: 'Vodka', licores: 'Licores', licor: 'Licores' };
     if (spirits[cat]) return spirit(spirits[cat], n);
+    if (cat === 'dulces' || cat === 'dulce' || cat === 'postres') return W(U('dulce'));
     if (cat === 'vinos' || cat === 'vino') return W(U('vino'));
     if (cat === 'cocteles' || cat === 'coctel del dia' || cat === 'coctel') return W(U('coctel'));
     return W(U('vaso'));
@@ -154,7 +166,8 @@ function scaleFor(name){var n=name.toLowerCase();return /^caña/.test(n)?.8:/^co
     cervezas: function () { return W(beerG('cana', OCH), 0.9); },
     refrescos: function () { return W(U('lata')); },
     copas: function () { return W(bottle('ron', '#8A4B1E', CR, RED, RED)); },
-    cocteles: function () { return W(U('coctel')); }
+    cocteles: function () { return W(U('coctel')); },
+    dulces: function () { return W(U('dulce')); }
   };
   function forMacro(id) { return (HOME[id] || function () { return W(U('vaso')); })(); }
 

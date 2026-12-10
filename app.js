@@ -750,7 +750,7 @@ function renderView() {
     document.title = 'Buscar · Atlantida Cafe';
   } else if (home) {
     contentEl.innerHTML = homeHTML(groups);
-    document.title = 'Atlantida Cafe · Café, cañas y copas en El Torcal, Málaga';
+    document.title = 'Atlantida Cafe · Café, cervezas y copas en El Torcal, Málaga';
   } else {
     contentEl.innerHTML = categoryHTML(grupo);
     document.title = grupo.name + ' · Atlantida Cafe';

@@ -39,6 +39,12 @@ function doPost(e) {
       return jsonResponse({ ok: true });
     }
 
+    // App de camareros (PWA /comandas/): todas sus peticiones llevan "action" y "pin".
+    // Los pedidos de la web de clientes nunca llevan "action", asi que siguen el camino de abajo intacto.
+    if (payload && payload.action) {
+      return jsonResponse(handleStaff_(payload));
+    }
+
     const pedido = validarPedido(payload);
     enviarATelegram(formatearMensaje(pedido));
     return jsonResponse({ ok: true });
@@ -121,6 +127,13 @@ function handleCallbackQuery(update) {
   const messageId = callback.message.message_id;
   const textoOriginal = callback.message.text || '';
 
+  // Las comandas de la app de camareros llevan "done:<id>": ademas de editar el mensaje,
+  // se marca la comanda como "lista" para que los camareros la vean en sus moviles.
+  const data = String(callback.data || '');
+  if (data.indexOf('done:') === 0) {
+    try { marcarListaComanda_(data.slice(5)); } catch (err) { /* no impide editar el mensaje */ }
+  }
+
   if (textoOriginal.indexOf('✅ COMPLETADO') !== 0) {
     llamarTelegram_('editMessageText', {
       chat_id: chatId,
@@ -167,4 +180,292 @@ function jsonResponse(obj) {
 // (visitar la URL del Web App directamente en el navegador hace GET, no POST).
 function doGet(e) {
   return ContentService.createTextOutput('VERSION-CON-BOTON-OK - ' + new Date());
+}
+
+/* ==========================================================================
+ * APP DE CAMAREROS (PWA /comandas/)
+ *
+ * Propiedades de script adicionales (Configuracion del proyecto > Propiedades del script):
+ *   STAFF_PIN       = PIN comun del equipo (4-6 cifras).
+ *   CARTA_SHEET_ID  = ID del Google Sheet EDITABLE de la carta (el que aparece en su URL de edicion,
+ *                     NO el ID "2PACX..." de la version publicada). Aqui se escribe la columna Disponible.
+ *   COMANDAS_SHEET_ID (opcional) = se crea solo la primera vez: una hoja privada aparte, para que las
+ *                     comandas no queden dentro del documento publicado de la carta.
+ *
+ * Acciones (POST JSON con "action" y "pin"):
+ *   state          -> { ok, now, agotados: [ids], comandas: [...] }
+ *   comanda        -> crea una comanda (idempotente por "id") y la envia a Telegram
+ *   servir         -> estado "servida"
+ *   liberar        -> cierra las comandas de una mesa
+ *   disponibilidad -> escribe Disponible (vacio = disponible, "no" = agotado) en la carta
+ * ========================================================================== */
+
+const CARTA_GID = 1419609544;
+const COMANDAS_TAB = 'Comandas';
+const COMANDAS_HEADERS = ['id', 'ts', 'mesa', 'camarero', 'items', 'estado', 'servidoPor', 'servidoTs', 'tgMessageId'];
+const COMANDA_MAX_EDAD_MS = 18 * 60 * 60 * 1000;
+const COMANDA_MAX_FILAS_ESTADO = 400;
+const MAX_ITEMS_COMANDA = 40;
+const MAX_FALLOS_PIN = 30;
+
+// Ejecutar a mano desde el editor (seleccionar "probarConfiguracion" y pulsar Ejecutar) tras pegar el codigo.
+// La primera vez Google pide los permisos de Hojas de calculo; despues comprueba que la configuracion es correcta.
+function probarConfiguracion() {
+  getScriptProperty_('STAFF_PIN');
+  const carta = cartaSheet_();
+  const productos = Math.max(0, carta.getLastRow() - 1);
+  const agot = agotados_();
+  const comandas = comandasSheet_();
+  Logger.log('TODO OK. Carta: ' + productos + ' productos, ' + agot.length + ' agotados. ' +
+    'Hoja privada de comandas: ' + comandas.getParent().getUrl());
+}
+
+function handleStaff_(p) {
+  try {
+    checkPin_(p.pin);
+    switch (String(p.action)) {
+      case 'state': return estadoCompleto_();
+      case 'comanda': return crearComanda_(p);
+      case 'servir': return cambiarEstado_(p.id, 'servida', p.camarero);
+      case 'liberar': return liberarMesa_(p.mesa);
+      case 'disponibilidad': return setDisponibilidad_(p.productoId, p.disponible);
+      default: throw new Error('Accion desconocida.');
+    }
+  } catch (err) {
+    return { ok: false, error: String(err && err.message ? err.message : err) };
+  }
+}
+
+function checkPin_(pin) {
+  const cache = CacheService.getScriptCache();
+  const fallos = parseInt(cache.get('pinfail') || '0', 10);
+  if (fallos >= MAX_FALLOS_PIN) throw new Error('Demasiados intentos. Espera unos minutos.');
+  if (String(pin || '') !== getScriptProperty_('STAFF_PIN')) {
+    cache.put('pinfail', String(fallos + 1), 600);
+    throw new Error('PIN incorrecto.');
+  }
+}
+
+function conCerrojo_(fn) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+function cartaSheet_() {
+  const ss = SpreadsheetApp.openById(getScriptProperty_('CARTA_SHEET_ID'));
+  const hoja = ss.getSheets().filter(function (s) { return s.getSheetId() === CARTA_GID; })[0];
+  if (!hoja) throw new Error('No se encuentra la pestana de la carta.');
+  return hoja;
+}
+
+function comandasSheet_() {
+  const props = PropertiesService.getScriptProperties();
+  let id = props.getProperty('COMANDAS_SHEET_ID');
+  let ss;
+  if (id) {
+    ss = SpreadsheetApp.openById(id);
+  } else {
+    ss = SpreadsheetApp.create('Atlantida - comandas (privado, no publicar)');
+    props.setProperty('COMANDAS_SHEET_ID', ss.getId());
+  }
+  let hoja = ss.getSheetByName(COMANDAS_TAB);
+  if (!hoja) {
+    hoja = ss.getSheets()[0];
+    hoja.setName(COMANDAS_TAB);
+    hoja.appendRow(COMANDAS_HEADERS);
+    hoja.setFrozenRows(1);
+  }
+  return hoja;
+}
+
+function esAgotado_(valor) {
+  const v = String(valor === null || valor === undefined ? '' : valor).trim().toLowerCase();
+  return v === 'no' || v === 'false' || v === '0';
+}
+
+function indicesCarta_(cabecera) {
+  const h = cabecera.map(function (x) { return String(x).trim().toLowerCase(); });
+  const id = h.indexOf('id');
+  const disp = h.indexOf('disponible');
+  if (id === -1 || disp === -1) throw new Error('La carta necesita las columnas "id" y "Disponible".');
+  return { id: id, disp: disp };
+}
+
+function agotados_() {
+  const valores = cartaSheet_().getDataRange().getValues();
+  if (valores.length < 2) return [];
+  const idx = indicesCarta_(valores[0]);
+  const lista = [];
+  for (let i = 1; i < valores.length; i++) {
+    const id = String(valores[i][idx.id]).trim();
+    if (id && esAgotado_(valores[i][idx.disp])) lista.push(id);
+  }
+  return lista;
+}
+
+function setDisponibilidad_(productoId, disponible) {
+  const id = String(productoId || '').trim();
+  if (!/^[A-Za-z0-9_-]{1,20}$/.test(id)) throw new Error('Producto invalido.');
+  return conCerrojo_(function () {
+    const hoja = cartaSheet_();
+    const valores = hoja.getDataRange().getValues();
+    const idx = indicesCarta_(valores[0]);
+    for (let i = 1; i < valores.length; i++) {
+      if (String(valores[i][idx.id]).trim() === id) {
+        // Vacio = disponible (como esta hoy la carta); "no" = agotado.
+        hoja.getRange(i + 1, idx.disp + 1).setValue(disponible === true || disponible === 'true' ? '' : 'no');
+        SpreadsheetApp.flush();
+        return { ok: true, agotados: agotados_() };
+      }
+    }
+    throw new Error('Producto no encontrado en la carta.');
+  });
+}
+
+function filaComanda_(fila) {
+  let items = [];
+  try { items = JSON.parse(fila[4]); } catch (err) { items = []; }
+  return {
+    id: String(fila[0]),
+    ts: Number(fila[1]),
+    mesa: String(fila[2]),
+    camarero: String(fila[3]),
+    items: items,
+    estado: String(fila[5]),
+    servidoPor: String(fila[6] || ''),
+    servidoTs: fila[7] ? Number(fila[7]) : null
+  };
+}
+
+function estadoCompleto_() {
+  const hoja = comandasSheet_();
+  const ultima = hoja.getLastRow();
+  const comandas = [];
+  if (ultima >= 2) {
+    const desde = Math.max(2, ultima - COMANDA_MAX_FILAS_ESTADO + 1);
+    const filas = hoja.getRange(desde, 1, ultima - desde + 1, COMANDAS_HEADERS.length).getValues();
+    const limite = Date.now() - COMANDA_MAX_EDAD_MS;
+    filas.forEach(function (f) {
+      if (String(f[5]) !== 'cerrada' && Number(f[1]) >= limite) comandas.push(filaComanda_(f));
+    });
+  }
+  return { ok: true, now: Date.now(), agotados: agotados_(), comandas: comandas };
+}
+
+function validarComanda_(p) {
+  const id = String(p.id || '');
+  if (!/^[A-Za-z0-9_-]{6,40}$/.test(id)) throw new Error('Id de comanda invalido.');
+  const mesa = String(p.mesa === undefined || p.mesa === null ? '' : p.mesa).trim();
+  if (!mesa || mesa.length > 20) throw new Error('Mesa invalida.');
+  const camarero = String(p.camarero || '').trim().slice(0, 30);
+  if (!camarero) throw new Error('Falta el camarero.');
+  const crudos = Array.isArray(p.items) ? p.items : [];
+  if (crudos.length === 0) throw new Error('La comanda no tiene productos.');
+  if (crudos.length > MAX_ITEMS_COMANDA) throw new Error('Demasiadas lineas.');
+  const items = crudos.map(function (raw) {
+    const producto = String(raw && raw.producto || '').trim();
+    const cantidad = parseInt(raw && raw.cantidad, 10);
+    const opcion = String(raw && raw.opcion || '').trim();
+    const nota = String(raw && raw.nota || '').trim();
+    if (!producto || producto.length > 120) throw new Error('Producto invalido.');
+    if (!Number.isInteger(cantidad) || cantidad <= 0 || cantidad > MAX_CANTIDAD) throw new Error('Cantidad invalida para "' + producto + '".');
+    if (opcion.length > 80 || nota.length > 80) throw new Error('Opcion o nota demasiado larga.');
+    return { producto: producto, cantidad: cantidad, opcion: opcion, nota: nota };
+  });
+  return { id: id, mesa: mesa, camarero: camarero, items: items };
+}
+
+function textoComanda_(c) {
+  const lineas = c.items.map(function (it) {
+    const extra = [it.opcion, it.nota].filter(function (x) { return x; }).join(' · ');
+    return '• ' + it.cantidad + 'x ' + it.producto + (extra ? ' (' + extra + ')' : '');
+  });
+  return '🍺 Mesa ' + c.mesa + ' — ' + c.camarero + '\n\n' + lineas.join('\n');
+}
+
+function enviarComandaTelegram_(c) {
+  const resp = llamarTelegram_('sendMessage', {
+    chat_id: getScriptProperty_('CHAT_ID'),
+    text: textoComanda_(c),
+    reply_markup: { inline_keyboard: [[{ text: '✅ Marcar como hecho', callback_data: 'done:' + c.id }]] }
+  });
+  const cuerpo = JSON.parse(resp.getContentText());
+  return cuerpo && cuerpo.result ? cuerpo.result.message_id : '';
+}
+
+function buscarFilaComanda_(hoja, id) {
+  const ultima = hoja.getLastRow();
+  if (ultima < 2) return 0;
+  const ids = hoja.getRange(2, 1, ultima - 1, 1).getValues();
+  for (let i = ids.length - 1; i >= 0; i--) {
+    if (String(ids[i][0]) === id) return i + 2;
+  }
+  return 0;
+}
+
+function crearComanda_(p) {
+  const c = validarComanda_(p);
+  return conCerrojo_(function () {
+    const hoja = comandasSheet_();
+    let fila = buscarFilaComanda_(hoja, c.id);
+    let duplicada = false;
+    if (fila) {
+      duplicada = true;
+    } else {
+      hoja.appendRow([c.id, Date.now(), c.mesa, c.camarero, JSON.stringify(c.items), 'pendiente', '', '', '']);
+      fila = hoja.getLastRow();
+    }
+    // Si Telegram falla, la comanda queda guardada sin tgMessageId; el reintento de la app
+    // (mismo id) vuelve a intentar solo el aviso, sin duplicar la fila.
+    const tg = hoja.getRange(fila, 9).getValue();
+    if (!tg) {
+      const messageId = enviarComandaTelegram_(c);
+      hoja.getRange(fila, 9).setValue(messageId || 'enviado');
+    }
+    return { ok: true, duplicate: duplicada };
+  });
+}
+
+function cambiarEstado_(id, estado, camarero) {
+  const cid = String(id || '');
+  return conCerrojo_(function () {
+    const hoja = comandasSheet_();
+    const fila = buscarFilaComanda_(hoja, cid);
+    if (!fila) throw new Error('Comanda no encontrada.');
+    hoja.getRange(fila, 6).setValue(estado);
+    if (estado === 'servida') {
+      hoja.getRange(fila, 7, 1, 2).setValues([[String(camarero || '').slice(0, 30), Date.now()]]);
+    }
+    return { ok: true };
+  });
+}
+
+function marcarListaComanda_(id) {
+  conCerrojo_(function () {
+    const hoja = comandasSheet_();
+    const fila = buscarFilaComanda_(hoja, String(id));
+    if (fila && String(hoja.getRange(fila, 6).getValue()) === 'pendiente') {
+      hoja.getRange(fila, 6).setValue('lista');
+    }
+  });
+}
+
+function liberarMesa_(mesa) {
+  const m = String(mesa === undefined || mesa === null ? '' : mesa).trim();
+  if (!m) throw new Error('Mesa invalida.');
+  return conCerrojo_(function () {
+    const hoja = comandasSheet_();
+    const ultima = hoja.getLastRow();
+    if (ultima >= 2) {
+      const desde = Math.max(2, ultima - COMANDA_MAX_FILAS_ESTADO + 1);
+      const rango = hoja.getRange(desde, 3, ultima - desde + 1, 4); // mesa..estado
+      const vals = rango.getValues();
+      vals.forEach(function (f) {
+        if (String(f[0]) === m && String(f[3]) !== 'cerrada') f[3] = 'cerrada';
+      });
+      rango.setValues(vals);
+    }
+    return { ok: true };
+  });
 }

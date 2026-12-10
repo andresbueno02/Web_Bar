@@ -1,0 +1,16 @@
+{
+  "name": "Marchando - Comandas Atlantida Cafe",
+  "short_name": "Marchando",
+  "description": "Comandas del equipo de Atlantida Cafe.",
+  "lang": "es",
+  "start_url": "/comandas/",
+  "scope": "/comandas/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#DFE3D6",
+  "theme_color": "#1B2A22",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

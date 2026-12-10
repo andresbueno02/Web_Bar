@@ -1,0 +1,490 @@
+/* Marchando · app de comandas de Atlantida Cafe.
+ * Estado compartido entre móviles vía Apps Script (Code.gs): comandas, estado de mesas y agotados.
+ * Si no hay red, las comandas se guardan en una cola local y se reenvían solas (con id: sin duplicados). */
+(function () {
+  'use strict';
+  var CFG = window.COMANDAS_CONFIG;
+
+  /* ---------- utilidades ---------- */
+  var $ = function (s) { return document.querySelector(s); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var norm = function (s) { return String(s == null ? '' : s).trim().normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); };
+  var hm = function (ts) { return new Date(ts).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }); };
+  var eur = function (n) { return n.toFixed(2).replace('.', ',') + ' €'; };
+  var uid = function () { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); };
+  var LS = {
+    get: function (k, d) { try { var v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* sin almacenamiento */ } },
+    del: function (k) { try { localStorage.removeItem(k); } catch (e) { /* nada */ } }
+  };
+
+  /* ---------- estado ---------- */
+  var cached = LS.get('cm_state', { comandas: [], agotados: [] });
+  var S = {
+    session: LS.get('cm_session', null),      // { pin, who }
+    tab: 'mesas', mesa: null, cat: null, q: '',
+    menu: [], cats: [], menuError: '',
+    agotados: new Set(cached.agotados), synced: false,
+    comandas: cached.comandas || [],
+    queue: LS.get('cm_queue', []),
+    carts: LS.get('cm_carts', {}),
+    online: true, lastSync: 0,
+    sheet: null, opt: null, loginError: '', freeArm: false,
+    aq: '', aonly: false, busy: {}
+  };
+  var lastSig = '';
+
+  /* ---------- API ---------- */
+  function ApiError(kind, msg) { this.kind = kind; this.message = msg; }
+  function api(action, data) {
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, CFG.FETCH_TIMEOUT_MS);
+    var body = Object.assign({ action: action, pin: (data && data.pin) || (S.session && S.session.pin) || '' }, data || {});
+    return fetch(CFG.ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), signal: ctrl.signal })
+      .then(function (r) { if (!r.ok) throw new ApiError('net', 'HTTP ' + r.status); return r.json(); })
+      .then(function (j) {
+        if (j && j.ok === false) throw new ApiError(/PIN incorrecto|Demasiados intentos/.test(j.error || '') ? 'auth' : 'server', j.error || 'Error del servidor');
+        return j;
+      }, function (e) {
+        if (e instanceof ApiError) throw e;
+        throw new ApiError('net', e && e.name === 'AbortError' ? 'el servidor tardó más de ' + Math.round(CFG.FETCH_TIMEOUT_MS / 1000) + ' s en responder' : String(e && e.message || e));
+      })
+      .then(function (j) { clearTimeout(timer); return j; }, function (e) { clearTimeout(timer); throw e; });
+  }
+
+  /* ---------- carta (CSV publicado) ---------- */
+  function parseCSV(t) {
+    var lines = [], row = [''], q = false;
+    for (var i = 0; i < t.length; i++) {
+      var c = t[i], n = t[i + 1];
+      if (c === '"') { if (q && n === '"') { row[row.length - 1] += '"'; i++; } else q = !q; }
+      else if (c === ',' && !q) row.push('');
+      else if ((c === '\r' || c === '\n') && !q) { if (c === '\r' && n === '\n') i++; lines.push(row); row = ['']; }
+      else row[row.length - 1] += c;
+    }
+    if (row.length > 1 || row[0] !== '') lines.push(row);
+    return lines;
+  }
+  function parseMenu(text) {
+    var rows = parseCSV(text);
+    if (rows.length < 2) return null;
+    var h = rows[0].map(function (x) { return x.trim().toLowerCase(); });
+    var ix = function (names) { for (var i = 0; i < h.length; i++) if (names.indexOf(h[i]) > -1) return i; return -1; };
+    var iN = ix(['producto', 'nombre', 'name']), iP = ix(['precio', 'price']), iC = ix(['categoria', 'category']),
+        iD = ix(['disponible', 'available']), iZ = ix(['personalizable', 'opciones_de', 'customizable']), iI = ix(['id']);
+    var out = [];
+    for (var r = 1; r < rows.length; r++) {
+      var row = rows[r], name = iN > -1 ? (row[iN] || '').trim() : '';
+      if (!name) continue;
+      var disp = iD > -1 ? (row[iD] || '').trim().toLowerCase() : '';
+      out.push({
+        id: iI > -1 && (row[iI] || '').trim() ? row[iI].trim() : 'r' + r,
+        name: name,
+        price: parseFloat(((row[iP] || '0') + '').replace(',', '.').replace(/[^\d.]/g, '')) || 0,
+        cat: iC > -1 && row[iC] ? row[iC].trim() : 'Otros',
+        custom: iZ > -1 ? (row[iZ] || '').trim() : '',
+        csvAvail: !(disp === 'no' || disp === 'false' || disp === '0')
+      });
+    }
+    return out;
+  }
+  function setMenu(items) {
+    S.menu = items;
+    var seen = {}; S.cats = [];
+    items.forEach(function (it) { if (!seen[it.cat]) { seen[it.cat] = 1; S.cats.push(it.cat); } });
+    var orig = S.cats.slice();
+    var ord = function (c) { var i = CFG.CAT_ORDER.indexOf(c); return i === -1 ? 999 + orig.indexOf(c) : i; };
+    S.cats.sort(function (a, b) { return ord(a) - ord(b); });
+    if (!S.cat || S.cats.indexOf(S.cat) === -1) S.cat = S.cats[0] || null;
+  }
+  function loadMenu() {
+    var cache = LS.get('cm_carta', null);
+    if (cache && cache.length) setMenu(cache);
+    var ctrl = new AbortController(), timer = setTimeout(function () { ctrl.abort(); }, CFG.FETCH_TIMEOUT_MS);
+    var url = CFG.CARTA_CSV_URL + (CFG.CARTA_CSV_URL.indexOf('?') > -1 ? '&' : '?') + 't=' + Date.now();
+    return fetch(url, { signal: ctrl.signal }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+      .then(function (t) {
+        clearTimeout(timer);
+        var items = parseMenu(t);
+        if (!items || !items.length) throw new Error('Carta vacía');
+        LS.set('cm_carta', items); setMenu(items); S.menuError = '';
+      })
+      .catch(function () { clearTimeout(timer); S.menuError = S.menu.length ? '' : 'No se pudo cargar la carta. Comprueba la conexión.'; })
+      .then(function () { render(); });
+  }
+  var avail = function (it) { return S.synced ? !S.agotados.has(it.id) : it.csvAvail && !S.agotados.has(it.id); };
+
+  /* ---------- opciones de producto (igual que la web de clientes) ---------- */
+  var COFFEE_EXCL = ['cafe bombon', 'colacao', 'descafeinado de sobre'];
+  var TIPOS = ['Solo', 'Cortado', 'Mitad', 'Sombra', 'Nube', 'Manchado'];
+  var AZUCAR = ['Sin azúcar', 'Azúcar', 'Sacarina', 'Azúcar moreno'];
+  function kindOf(it) {
+    var c = norm(it.custom);
+    if (c === 'cafe' || c === 'cafes') return 'cafe';
+    var cat = norm(it.cat);
+    if ((cat === 'cafes' || cat === 'cafe') && COFFEE_EXCL.indexOf(norm(it.name)) === -1) return 'cafe';
+    if (it.custom) {
+      var pool = S.menu.filter(function (p) { return p.cat === it.custom && avail(p); });
+      if (pool.length) return 'mix';
+    }
+    return 'plain';
+  }
+
+  /* ---------- mesas y comandas ---------- */
+  var mesaName = function (m) { return m === 'Barra' ? 'Barra' : 'Mesa ' + m; };
+  function queued() {
+    return S.queue.map(function (q) { return { id: q.id, ts: q.ts, mesa: String(q.mesa), camarero: q.camarero, items: q.items, estado: q.error ? 'error' : 'sin', error: q.error }; });
+  }
+  function ordersOf(mesa) {
+    var m = String(mesa);
+    return S.comandas.filter(function (c) { return String(c.mesa) === m; }).concat(queued().filter(function (c) { return c.mesa === m; }))
+      .sort(function (a, b) { return a.ts - b.ts; });
+  }
+  function statusOf(mesa) {
+    var o = ordersOf(mesa);
+    if (!o.length) return 'free';
+    if (o.some(function (c) { return c.estado === 'sin' || c.estado === 'error'; })) return 'sin';
+    if (o.some(function (c) { return c.estado === 'pendiente'; })) return 'pend';
+    if (o.some(function (c) { return c.estado === 'lista'; })) return 'lista';
+    return 'ok';
+  }
+  var STL = { free: 'Libre', sin: 'Sin enviar', pend: 'En barra', lista: 'Lista', ok: 'Servida' };
+  var cart = function () { return S.carts[S.mesa] || (S.carts[S.mesa] = []); };
+  var count = function (ls) { return ls.reduce(function (a, l) { return a + l.qty; }, 0); };
+  var saveCarts = function () { LS.set('cm_carts', S.carts); };
+  var saveQueue = function () { LS.set('cm_queue', S.queue); };
+
+  /* ---------- vistas ---------- */
+  function loginHtml() {
+    var who = (S.session && S.session.who) || LS.get('cm_who', '') || '';
+    return '<main class="login"><h1>Marchando</h1><p>Comandas de Atlantida Cafe. Solo para el equipo.</p>' +
+      '<label for="pin">PIN del equipo</label><input id="pin" class="field" type="password" inputmode="numeric" autocomplete="off" maxlength="12" aria-describedby="lerr">' +
+      '<label id="wl">¿Quién eres?</label><div class="names" role="group" aria-labelledby="wl">' +
+      CFG.CAMAREROS.map(function (n) { return '<button data-act="who" data-v="' + esc(n) + '" aria-pressed="' + (n === who) + '">' + esc(n) + '</button>'; }).join('') + '</div>' +
+      '<p class="err" id="lerr" role="alert">' + esc(S.loginError) + '</p>' +
+      '<button class="btn" data-act="login"' + (S.busy.login ? ' disabled' : '') + '>' + (S.busy.login ? 'Entrando…' : 'Entrar') + '</button>' +
+      '<p class="hint" style="margin-top:18px">En el iPhone: Compartir → «Añadir a pantalla de inicio» para instalarla.</p></main>';
+  }
+  function topHtml() {
+    var q = S.queue.length;
+    var st = q ? ['wait', q + (q === 1 ? ' sin enviar' : ' sin enviar')] : S.online ? ['', 'En línea'] : ['off', 'Sin conexión'];
+    return '<div class="top"><div class="brand">Marchando</div><div class="who"><span class="sync ' + st[0] + '" title="Último dato: ' + (S.lastSync ? hm(S.lastSync) : '—') + '"><i></i>' + st[1] + '</span>' +
+      '<button class="chip" data-act="account" aria-label="Cuenta">' + esc(S.session.who) + '</button></div></div>';
+  }
+  function bannerHtml() {
+    var errs = S.queue.filter(function (q) { return q.error; });
+    if (errs.length) return '<div class="banner err" role="alert">Una comanda fue rechazada: ' + esc(errs[0].error) + '<button data-act="discard" data-id="' + esc(errs[0].id) + '">Descartar</button></div>';
+    if (S.queue.length && !S.online) return '<div class="banner">Sin conexión. Las comandas se enviarán solas al volver.</div>';
+    if (!S.online) return '<div class="banner">Sin conexión: los datos pueden no estar al día.</div>';
+    return '';
+  }
+  function mesasHtml() {
+    var pend = 0;
+    var tiles = CFG.MESAS.map(function (m) {
+      var s = statusOf(m); if (s === 'pend' || s === 'sin') pend++;
+      return '<button class="tile ' + s + '" data-act="mesa" data-m="' + esc(m) + '" aria-label="' + esc(mesaName(m)) + ', ' + STL[s].toLowerCase() + '"><span class="n' + (m === 'Barra' ? ' t' : '') + '">' + esc(m) + '</span><span class="s">' + STL[s] + '</span></button>';
+    }).join('');
+    var lista = CFG.MESAS.filter(function (m) { return statusOf(m) === 'lista'; }).length;
+    var sub = (pend ? pend + (pend === 1 ? ' mesa esperando' : ' mesas esperando') : 'Nada pendiente') + (lista ? ' · ' + lista + ' lista' + (lista === 1 ? '' : 's') + ' para servir' : '');
+    return '<h1 class="title">Mesas</h1><p class="sub">' + sub + '</p><div class="tiles">' + tiles + '</div>';
+  }
+  function orderHtml(c) {
+    var lbl = { sin: 'Sin enviar', error: 'Rechazada', pendiente: 'En barra', lista: 'Lista', servida: 'Servida' }[c.estado] || c.estado;
+    var acts = '';
+    if (c.estado === 'pendiente' || c.estado === 'lista') acts = '<div class="acts"><button class="mini' + (c.estado === 'lista' ? ' main' : '') + '" data-act="serve" data-id="' + esc(c.id) + '">Marcar servida</button></div>';
+    if (c.estado === 'sin') acts = '<div class="acts"><button class="mini" data-act="retry">Reintentar ahora</button></div>';
+    if (c.estado === 'error') acts = '<div class="acts"><button class="mini" data-act="discard" data-id="' + esc(c.id) + '">Descartar</button></div>';
+    return '<article class="ord ' + (c.estado === 'lista' ? 'lista' : c.estado === 'pendiente' || c.estado === 'sin' ? 'pend' : '') + '"><header><span>' + hm(c.ts) + ' · ' + esc(c.camarero) + '</span><span class="st">' + lbl + '</span></header><ul>' +
+      c.items.map(function (l) { var ex = [l.opcion, l.nota].filter(Boolean).join(' · '); return '<li><b>' + l.cantidad + '×</b> ' + esc(l.producto) + (ex ? ' <i>(' + esc(ex) + ')</i>' : '') + '</li>'; }).join('') + '</ul>' + acts + '</article>';
+  }
+  function mesaHtml() {
+    var st = statusOf(S.mesa), orders = ordersOf(S.mesa);
+    var q = norm(S.q);
+    var list = q ? S.menu.filter(function (p) { return norm(p.name).indexOf(q) > -1; }) : S.menu.filter(function (p) { return p.cat === S.cat; });
+    var c = cart();
+    var grid = list.map(function (it) {
+      var n = c.filter(function (l) { return l.productoId === it.id; }).reduce(function (a, l) { return a + l.qty; }, 0);
+      var ok = avail(it), k = kindOf(it);
+      return '<button class="prod' + (ok ? '' : ' off') + '" data-act="item" data-id="' + esc(it.id) + '"><span class="pn">' + esc(it.name) + '</span>' +
+        (ok ? (k !== 'plain' ? '<span class="ph">con opciones</span>' : '') : '<span class="ph">Agotado</span>') + (n ? '<span class="bdg">' + n + '</span>' : '') + '</button>';
+    }).join('');
+    return '<div class="mh"><button class="back" data-act="back">‹ Mesas</button><span class="chip-s ' + st + '">' + STL[st] + '</span></div>' +
+      '<h1 class="title">' + esc(mesaName(S.mesa)) + '</h1>' +
+      (orders.length ? '<h2 class="sec">En la mesa</h2>' + orders.map(orderHtml).join('') +
+        '<button class="link" data-act="free">' + (S.freeArm ? 'Toca otra vez para confirmar: liberar mesa' : 'Liberar mesa (cerrar cuenta)') + '</button>' : '') +
+      '<h2 class="sec">Añadir a la comanda</h2>' +
+      '<input class="field search" id="search" type="search" placeholder="Buscar producto…" value="' + esc(S.q) + '" aria-label="Buscar producto" style="min-height:48px;font-size:17px">' +
+      (q ? '' : '<div class="chips" role="group" aria-label="Categorías">' + S.cats.map(function (x) { return '<button class="chip" data-act="cat" data-v="' + esc(x) + '" aria-pressed="' + (x === S.cat) + '">' + esc(x) + '</button>'; }).join('') + '</div>') +
+      (S.menuError ? '<p class="err">' + esc(S.menuError) + '</p>' : '') +
+      '<div class="pgrid">' + grid + '</div>' + (list.length ? '<p class="hint">Mantén pulsado un producto para marcarlo como agotado.</p>' : '<p class="sub">Sin resultados.</p>');
+  }
+  function agotadosHtml() {
+    var q = norm(S.aq), total = S.menu.filter(function (p) { return !avail(p); }).length;
+    var rows = S.menu.filter(function (p) { return (!q || norm(p.name).indexOf(q) > -1) && (!S.aonly || !avail(p)); });
+    var html = '', last = null;
+    rows.forEach(function (p) {
+      if (p.cat !== last) { html += '<h2 class="acat">' + esc(p.cat) + '</h2>'; last = p.cat; }
+      var ok = avail(p);
+      html += '<div class="arow"><span class="an">' + esc(p.name) + '</span><button class="sw' + (ok ? '' : ' off') + '" data-act="avail" data-id="' + esc(p.id) + '"' + (S.busy['a' + p.id] ? ' disabled' : '') + ' aria-label="' + esc(p.name) + ': ' + (ok ? 'disponible, tocar para agotar' : 'agotado, tocar para reponer') + '">' + (ok ? 'Disponible' : 'Agotado') + '</button></div>';
+    });
+    return '<h1 class="title">Agotados</h1><p class="sub">' + (total ? total + (total === 1 ? ' producto agotado' : ' productos agotados') + ' · también se ve en la web' : 'Todo disponible') + '</p>' +
+      '<input class="field search" id="asearch" type="search" placeholder="Buscar producto…" value="' + esc(S.aq) + '" aria-label="Buscar producto" style="min-height:48px;font-size:17px">' +
+      '<label class="toggle-only"><input type="checkbox" id="aonly"' + (S.aonly ? ' checked' : '') + '> Solo agotados</label>' + (html || '<p class="sub">Sin resultados.</p>');
+  }
+  function dockHtml() {
+    var n = S.tab === 'mesas' && S.mesa != null ? count(cart()) : 0;
+    var listas = CFG.MESAS.filter(function (m) { return statusOf(m) === 'lista'; }).length;
+    return (n ? '<button class="cartbar" data-act="cart"><span>' + n + (n === 1 ? ' artículo' : ' artículos') + '</span><span>Revisar y enviar ›</span></button>' : '') +
+      '<nav class="tabs" aria-label="Secciones"><button data-act="tab" data-v="mesas"' + (S.tab === 'mesas' ? ' aria-current="page"' : '') + '>Mesas' + (listas ? '<span class="n">' + listas + '</span>' : '') + '</button>' +
+      '<button data-act="tab" data-v="agotados"' + (S.tab === 'agotados' ? ' aria-current="page"' : '') + '>Agotados</button></nav>';
+  }
+  function render() {
+    var y = window.scrollY;
+    var app = $('#app');
+    if (!S.session) { app.innerHTML = loginHtml(); return; }
+    var body = S.tab === 'agotados' ? agotadosHtml() : S.mesa == null ? mesasHtml() : mesaHtml();
+    app.innerHTML = '<div class="shell">' + topHtml() + bannerHtml() + body + '</div><div class="dock"><div class="dock-in">' + dockHtml() + '</div></div>';
+    window.scrollTo(0, y);
+    lastSig = signature();
+  }
+  function signature() { return JSON.stringify([S.comandas, Array.from(S.agotados), S.online, S.queue.length, S.menu.length]); }
+  function renderSoft() {
+    var a = document.activeElement;
+    if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
+    if (S.sheet) { return; }
+    if (signature() !== lastSig) render();
+  }
+
+  /* ---------- hojas ---------- */
+  function chipB(g, v, on) { return '<button class="chip" data-act="pick" data-g="' + g + '" data-v="' + esc(v) + '" aria-pressed="' + on + '">' + esc(v) + '</button>'; }
+  function togB(g, label, on) { return '<button class="tog" data-act="tog" data-g="' + g + '" aria-pressed="' + on + '">' + label + '</button>'; }
+  function cartSheet() {
+    var c = cart();
+    return '<div class="sh-h"><h2>' + esc(mesaName(S.mesa)) + '</h2><button class="ibtn" data-act="close" aria-label="Cerrar">×</button></div>' +
+      (c.length ? '<ul class="lines">' + c.map(function (l, i) {
+        return '<li><div class="ln"><span class="lt">' + esc(l.name) + (l.opcion ? '<small>' + esc(l.opcion) + '</small>' : '') + '</span><div class="q"><button class="qb" data-act="dec" data-i="' + i + '" aria-label="Quitar uno">−</button><span class="qn">' + l.qty + '</span><button class="qb" data-act="inc" data-i="' + i + '" aria-label="Añadir uno">+</button></div></div>' +
+          '<input class="note" data-note="' + i + '" value="' + esc(l.nota) + '" placeholder="Nota (sin hielo, con limón…)" maxlength="60" aria-label="Nota para ' + esc(l.name) + '"></li>';
+      }).join('') + '</ul>' : '<p class="sub">La comanda está vacía.</p>') +
+      '<button class="btn" data-act="send"' + (c.length ? '' : ' disabled') + '>Enviar a barra · ' + count(c) + '</button>';
+  }
+  function optSheet() {
+    var o = S.opt, it = o.item, g = '';
+    if (o.kind === 'cafe') {
+      g += '<div class="grp"><h3 class="sec">Tipo</h3><div class="opts">' + TIPOS.map(function (t) { return chipB('tipo', t, o.tipo === t); }).join('') + '</div></div>' +
+        '<div class="tg">' + togB('desc', 'Descafeinado', o.desc) + togB('lac', 'Sin lactosa', o.lac) + '</div>' +
+        '<div class="grp"><h3 class="sec">Azúcar</h3><div class="opts">' + AZUCAR.map(function (t) { return chipB('azucar', t, o.azucar === t); }).join('') + '</div></div>';
+    } else if (o.kind === 'mix') {
+      var pool = S.menu.filter(function (p) { return p.cat === it.custom && avail(p); });
+      g += '<div class="grp"><h3 class="sec">Con</h3><div class="opts">' + chipB('mixer', 'Sin refresco', o.mixer === '') .replace('data-v="Sin refresco"', 'data-v=""') +
+        pool.map(function (p) { return chipB('mixer', p.name, o.mixer === p.name); }).join('') + '</div></div>';
+    }
+    return '<div class="sh-h"><h2>' + esc(it.name) + '</h2><button class="ibtn" data-act="close" aria-label="Cerrar">×</button></div>' + g +
+      '<p class="err" role="alert">' + esc(o.error || '') + '</p>' +
+      '<div class="addrow"><div class="q"><button class="qb" data-act="oq" data-d="-1" aria-label="Quitar uno">−</button><span class="qn">' + o.qty + '</span><button class="qb" data-act="oq" data-d="1" aria-label="Añadir uno">+</button></div><button class="btn" data-act="oadd">Añadir</button></div>';
+  }
+  function availSheet() {
+    var it = S.opt.item, ok = avail(it);
+    return '<div class="sh-h"><h2>' + esc(it.name) + '</h2><button class="ibtn" data-act="close" aria-label="Cerrar">×</button></div>' +
+      '<p class="sub">Ahora está <b>' + (ok ? 'disponible' : 'agotado') + '</b>. El cambio lo ven todos los móviles y la web de clientes.</p>' +
+      '<button class="btn" data-act="availgo" data-id="' + esc(it.id) + '">' + (ok ? 'Marcar como agotado' : 'Volver a ponerlo disponible') + '</button>';
+  }
+  function accountSheet() {
+    return '<div class="sh-h"><h2>Cuenta</h2><button class="ibtn" data-act="close" aria-label="Cerrar">×</button></div>' +
+      '<div class="grp"><h3 class="sec">Camarero</h3><div class="names">' + CFG.CAMAREROS.map(function (n) { return '<button data-act="setwho" data-v="' + esc(n) + '" aria-pressed="' + (n === S.session.who) + '">' + esc(n) + '</button>'; }).join('') + '</div></div>' +
+      '<button class="btn ghost" data-act="logout">Salir (borra el PIN de este móvil)</button>';
+  }
+  function renderSheet() {
+    var s = $('#sheet');
+    if (!S.sheet) { s.hidden = true; return; }
+    $('#sheetbody').innerHTML = S.sheet === 'cart' ? cartSheet() : S.sheet === 'opt' ? optSheet() : S.sheet === 'avail' ? availSheet() : accountSheet();
+    s.hidden = false;
+  }
+  function toast(msg) {
+    var t = $('#toast'); t.textContent = msg; t.hidden = false;
+    clearTimeout(toast.h); toast.h = setTimeout(function () { t.hidden = true; }, 2600);
+  }
+  function openSheet(name) { S.sheet = name; renderSheet(); }
+  function closeSheet() { S.sheet = null; renderSheet(); render(); }
+
+  /* ---------- sincronización ---------- */
+  function logout(msg) {
+    LS.del('cm_session'); S.session = null; S.synced = false; S.loginError = msg || ''; S.sheet = null; renderSheet(); render();
+  }
+  function sync() {
+    if (!S.session) return Promise.resolve();
+    return api('state').then(function (j) {
+      S.comandas = j.comandas || []; S.agotados = new Set(j.agotados || []); S.synced = true; S.online = true; S.lastSync = Date.now();
+      LS.set('cm_state', { comandas: S.comandas, agotados: j.agotados || [] });
+    }).catch(function (e) {
+      if (e.kind === 'auth') { logout(e.message); return; }
+      S.online = false;
+    }).then(function () { renderSoft(); if (!S.online) render(); });
+  }
+  var retryTimer = null;
+  var flushing = false;
+  function flushQueue() {
+    if (flushing || !S.session) return Promise.resolve();
+    flushing = true;
+    var step = function () {
+      var item = S.queue.filter(function (x) { return !x.error; })[0];
+      if (!item) return Promise.resolve();
+      return api('comanda', { id: item.id, mesa: item.mesa, camarero: item.camarero, items: item.items }).then(function () {
+        S.queue = S.queue.filter(function (x) { return x !== item; }); saveQueue();
+        S.comandas.push({ id: item.id, ts: item.ts, mesa: String(item.mesa), camarero: item.camarero, items: item.items, estado: 'pendiente' });
+        S.online = true; render();
+        return step();
+      }, function (e) {
+        if (e.kind === 'auth') { logout(e.message); return; }
+        if (e.kind === 'server') { item.error = e.message; saveQueue(); render(); return step(); }
+        S.online = false; clearTimeout(retryTimer); retryTimer = setTimeout(flushQueue, 5000); render();
+      });
+    };
+    return step().then(function () { flushing = false; return sync(); }, function () { flushing = false; });
+  }
+
+  /* ---------- acciones ---------- */
+  function addLine(it, opcion, qty) {
+    var c = cart(), key = it.id + '|' + (opcion || '');
+    var f = c.filter(function (l) { return l.key === key && !l.nota; })[0];
+    if (f) f.qty = Math.min(CFG.MAX_CANTIDAD_LINEA, f.qty + qty);
+    else c.push({ key: key, productoId: it.id, name: it.name, price: it.price, qty: Math.min(CFG.MAX_CANTIDAD_LINEA, qty), opcion: opcion || '', nota: '' });
+    saveCarts();
+  }
+  function setAvail(it, disponible) {
+    var prev = new Set(S.agotados), k = 'a' + it.id;
+    if (S.busy[k]) return;
+    S.busy[k] = true;
+    if (disponible) S.agotados.delete(it.id); else S.agotados.add(it.id);
+    render();
+    api('disponibilidad', { productoId: it.id, disponible: disponible }).then(function (j) {
+      S.agotados = new Set(j.agotados || Array.from(S.agotados)); S.synced = true;
+      toast(it.name + (disponible ? ': disponible' : ': agotado'));
+    }).catch(function (e) {
+      S.agotados = prev;
+      if (e.kind === 'auth') { logout(e.message); return; }
+      toast(e.kind === 'net' ? 'Sin conexión: no se pudo cambiar' : 'No se pudo cambiar: ' + e.message);
+    }).then(function () { delete S.busy[k]; render(); });
+  }
+  var findItem = function (id) { return S.menu.filter(function (p) { return p.id === id; })[0]; };
+  var pressTimer = null, longFired = false;
+
+  var A = {
+    who: function (d) { LS.set('cm_who', d.v); S.session = S.session || null; document.querySelectorAll('.names button').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.v === d.v); }); S._pickWho = d.v; },
+    login: function () {
+      var pin = ($('#pin').value || '').trim(), who = S._pickWho || LS.get('cm_who', '');
+      if (!pin) { S.loginError = 'Escribe el PIN.'; render(); return; }
+      if (!who) { S.loginError = 'Elige tu nombre.'; render(); return; }
+      S.busy.login = true; S.loginError = ''; render();
+      api('state', { pin: pin }).then(function (j) {
+        S.session = { pin: pin, who: who }; LS.set('cm_session', S.session);
+        S.comandas = j.comandas || []; S.agotados = new Set(j.agotados || []); S.synced = true; S.online = true; S.lastSync = Date.now();
+        delete S.busy.login; render(); flushQueue();
+      }).catch(function (e) {
+        delete S.busy.login;
+        S.loginError = e.kind === 'net' ? 'No se pudo conectar (' + e.message + '). Inténtalo de nuevo.' : e.message;
+        render();
+      });
+    },
+    tab: function (d) { S.tab = d.v; if (d.v === 'mesas') S.mesa = null; S.freeArm = false; render(); window.scrollTo(0, 0); },
+    mesa: function (d) { S.mesa = d.m; S.q = ''; S.freeArm = false; render(); window.scrollTo(0, 0); },
+    back: function () { S.mesa = null; S.q = ''; render(); window.scrollTo(0, 0); },
+    cat: function (d) { S.cat = d.v; render(); },
+    item: function (d) {
+      if (longFired) { longFired = false; return; }
+      var it = findItem(d.id); if (!it) return;
+      if (!avail(it)) { toast(it.name + ' está agotado'); return; }
+      var k = kindOf(it);
+      if (k === 'plain') { addLine(it, '', 1); render(); return; }
+      S.opt = { item: it, kind: k, tipo: '', desc: false, lac: false, azucar: 'Sin azúcar', mixer: '', qty: 1, error: '' };
+      openSheet('opt');
+    },
+    pick: function (d) { S.opt[d.g] = d.v; S.opt.error = ''; renderSheet(); },
+    tog: function (d) { S.opt[d.g] = !S.opt[d.g]; renderSheet(); },
+    oq: function (d) { S.opt.qty = Math.max(1, Math.min(CFG.MAX_CANTIDAD_LINEA, S.opt.qty + (+d.d))); renderSheet(); },
+    oadd: function () {
+      var o = S.opt, op = '';
+      if (o.kind === 'cafe') {
+        if (!o.tipo) { o.error = 'Elige qué tipo de café.'; renderSheet(); return; }
+        op = [o.tipo, o.desc ? 'Descafeinado' : '', o.lac ? 'Sin lactosa' : '', o.azucar].filter(Boolean).join(', ');
+      } else if (o.kind === 'mix') op = o.mixer;
+      addLine(o.item, op, o.qty); S.sheet = null; renderSheet(); render(); toast('Añadido: ' + o.item.name);
+    },
+    cart: function () { openSheet('cart'); },
+    close: closeSheet,
+    inc: function (d) { var l = cart()[+d.i]; l.qty = Math.min(CFG.MAX_CANTIDAD_LINEA, l.qty + 1); saveCarts(); renderSheet(); },
+    dec: function (d) { var c = cart(), l = c[+d.i]; l.qty--; if (l.qty <= 0) c.splice(+d.i, 1); saveCarts(); if (!c.length) { closeSheet(); return; } renderSheet(); },
+    send: function () {
+      var c = cart(); if (!c.length) return;
+      var id = uid(), mesa = String(S.mesa);
+      S.queue.push({ id: id, mesa: mesa, camarero: S.session.who, ts: Date.now(), error: null,
+        items: c.map(function (l) { return { producto: l.name, cantidad: l.qty, opcion: l.opcion, nota: (l.nota || '').trim() }; }) });
+      saveQueue(); S.carts[S.mesa] = []; saveCarts(); S.sheet = null; renderSheet(); render();
+      toast('¡Marchando! ' + mesaName(mesa) + ' enviada');
+      flushQueue();
+    },
+    retry: function () { S.queue.forEach(function (q) { q.error = null; }); saveQueue(); flushQueue(); },
+    discard: function (d) { S.queue = S.queue.filter(function (q) { return q.id !== d.id; }); saveQueue(); render(); },
+    serve: function (d) {
+      var c = S.comandas.filter(function (x) { return x.id === d.id; })[0]; if (!c) return;
+      var prev = c.estado; c.estado = 'servida'; render();
+      api('servir', { id: d.id, camarero: S.session.who }).then(sync).catch(function (e) {
+        c.estado = prev; if (e.kind === 'auth') { logout(e.message); return; }
+        toast('No se pudo marcar: ' + (e.kind === 'net' ? 'sin conexión' : e.message)); render();
+      });
+    },
+    free: function () {
+      if (!S.freeArm) { S.freeArm = true; render(); clearTimeout(A._fa); A._fa = setTimeout(function () { S.freeArm = false; render(); }, 4000); return; }
+      var m = String(S.mesa), prev = S.comandas.slice();
+      S.freeArm = false; S.comandas = S.comandas.filter(function (c) { return String(c.mesa) !== m; });
+      S.queue = S.queue.filter(function (q) { return String(q.mesa) !== m || !q.error; }); saveQueue();
+      render();
+      api('liberar', { mesa: m }).then(function () { toast(mesaName(m) + ' libre'); sync(); }).catch(function (e) {
+        S.comandas = prev; if (e.kind === 'auth') { logout(e.message); return; }
+        toast('No se pudo liberar: ' + (e.kind === 'net' ? 'sin conexión' : e.message)); render();
+      });
+    },
+    avail: function (d) { var it = findItem(d.id); if (it) setAvail(it, !avail(it)); },
+    availgo: function (d) { var it = findItem(d.id); S.sheet = null; renderSheet(); if (it) setAvail(it, !avail(it)); },
+    account: function () { openSheet('account'); },
+    setwho: function (d) { S.session.who = d.v; LS.set('cm_session', S.session); LS.set('cm_who', d.v); renderSheet(); render(); },
+    logout: function () { logout(''); }
+  };
+
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-act]'); if (!el) return;
+    var f = A[el.dataset.act]; if (f) f(el.dataset);
+  });
+  document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (t.id === 'search') { S.q = t.value; var pos = t.selectionStart; render(); var n = $('#search'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) { /* nada */ } } }
+    else if (t.id === 'asearch') { S.aq = t.value; var p2 = t.selectionStart; render(); var m = $('#asearch'); if (m) { m.focus(); try { m.setSelectionRange(p2, p2); } catch (x) { /* nada */ } } }
+    else if (t.dataset && t.dataset.note !== undefined) { var l = cart()[+t.dataset.note]; if (l) { l.nota = t.value; saveCarts(); } }
+  });
+  document.addEventListener('change', function (e) { if (e.target.id === 'aonly') { S.aonly = e.target.checked; render(); } });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && S.sheet) closeSheet();
+    if (e.key === 'Enter' && e.target.id === 'pin') A.login();
+  });
+  /* pulsación larga en un producto: abrir hoja de agotado */
+  document.addEventListener('pointerdown', function (e) {
+    var el = e.target.closest('.prod'); if (!el) return;
+    longFired = false; clearTimeout(pressTimer);
+    pressTimer = setTimeout(function () {
+      var it = findItem(el.dataset.id); if (!it) return;
+      longFired = true; S.opt = { item: it }; openSheet('avail');
+    }, 600);
+  });
+  ['pointerup', 'pointercancel', 'pointermove', 'scroll'].forEach(function (ev) { document.addEventListener(ev, function () { clearTimeout(pressTimer); }, true); });
+  document.addEventListener('contextmenu', function (e) { if (e.target.closest('.prod')) e.preventDefault(); });
+
+  /* ---------- arranque ---------- */
+  function poll() { if (document.visibilityState === 'visible' && S.session) { sync(); if (S.queue.some(function (q) { return !q.error; })) flushQueue(); } }
+  setInterval(poll, CFG.POLL_MS);
+  document.addEventListener('visibilitychange', poll);
+  window.addEventListener('online', poll);
+  window.addEventListener('offline', function () { S.online = false; render(); });
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(function () { /* sin SW sigue funcionando */ });
+
+  render();
+  loadMenu().then(function () { if (S.session) { sync().then(flushQueue); } });
+})();

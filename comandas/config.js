@@ -1,0 +1,26 @@
+/* Configuración de la app de comandas (Marchando). Nada secreto aquí: el PIN vive solo en Apps Script. */
+window.COMANDAS_CONFIG = (function () {
+  var cfg = {
+    // Mismo Web App de Apps Script que usa la web de clientes (Code.gs amplía sus acciones).
+    ENDPOINT: 'https://script.google.com/macros/s/AKfycbxKaLgBCakT02IikBb-sh6ZDzjiiVyijI3JOQ0kPOwZ1sEADUYvrDySGpns16PTK0ZL/exec',
+    // Carta publicada (solo lectura). El estado "agotado" en vivo llega del backend, no de aquí.
+    CARTA_CSV_URL: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQPBbB2NcLAQVaa1IN6uEpJtZgAhQ9a6vFoTV-x5mt4C-9ZXBhUAt-_N9YPjT9AbIrLP-atxAIAxcvG/pub?output=csv&gid=1419609544',
+    // Nombres que aparecen al entrar. Cámbialos por los reales.
+    CAMAREROS: ['Mamá', 'Carlos', 'Andrés', 'Virgi'],
+    // Mesas 0-21 (las de los QR) más la barra.
+    MESAS: (function () { var m = []; for (var i = 0; i <= 21; i++) m.push(String(i)); m.push('Barra'); return m; })(),
+    // Orden de las categorías en la barra de chips (las que no estén aquí van al final, en el orden de la hoja).
+    CAT_ORDER: ['Cafés', 'Cerveza', 'Refrescos', 'Ron', 'Whisky', 'Ginebra', 'Vodka', 'Licores', 'Batidos y Zumos', 'Té Frío', 'Chai', 'Infusiones', 'Cocteles', 'Vinos', 'Coctel del Dia'],
+    POLL_MS: 8000,
+    FETCH_TIMEOUT_MS: 25000,
+    MAX_CANTIDAD_LINEA: 20
+  };
+  // Solo en local (pruebas): ?api=http://localhost:8765/api&csv=/carta.csv
+  var h = location.hostname;
+  if (h === 'localhost' || h === '127.0.0.1') {
+    var q = new URLSearchParams(location.search);
+    if (q.get('api')) cfg.ENDPOINT = q.get('api');
+    if (q.get('csv')) cfg.CARTA_CSV_URL = q.get('csv');
+  }
+  return cfg;
+})();

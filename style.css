@@ -28,8 +28,8 @@ button{cursor:pointer;background:none;border:0;touch-action:manipulation}
 /* cabecera */
 .top{padding-block:calc(14px + env(safe-area-inset-top,0px)) 10px}
 .top .in{display:flex;align-items:center;justify-content:space-between;gap:8px 18px;flex-wrap:wrap}
-.mark{display:inline-flex;align-items:center;gap:12px;font:900 28px/1 var(--display);text-transform:uppercase;letter-spacing:.01em;text-decoration:none}
-.mark .logo{height:50px;width:auto;flex:none}
+.mark{display:inline-flex;align-items:center;gap:10px;font:900 28px/1 var(--display);text-transform:uppercase;letter-spacing:.01em;text-decoration:none}
+.mark .logo{height:32px;width:auto;flex:none}
 .nav{display:flex;gap:18px;font-weight:500;font-size:15px}
 .nav a{text-underline-offset:4px;padding-block:8px}
 .orders-disabled-banner{background:var(--ink);color:var(--bg);font-weight:600;padding-block:10px}

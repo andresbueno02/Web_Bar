@@ -2,7 +2,7 @@
  * - Archivos de la app (mismo origen): se sirven de caché al instante y se refrescan en segundo plano.
  * - Carta (Google Sheets) y Apps Script: nunca pasan por aquí (la app ya guarda su propia copia de la carta y
  *   maneja los errores de red de las comandas). Sube VERSION al cambiar archivos para forzar la actualización. */
-var VERSION = 'marchando-v6';
+var VERSION = 'marchando-v7';
 var SHELL = [
   './', 'index.html', 'comandas.css', 'comandas.js', 'config.js', 'manifest.webmanifest',
   'fonts/fonts.css', 'fonts/BigShouldersDisplay.woff2', 'fonts/InstrumentSans-400-700.woff2',

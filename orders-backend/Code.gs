@@ -198,6 +198,7 @@ function doGet(e) {
  *   servir         -> estado "servida"
  *   liberar        -> cierra las comandas de una mesa
  *   disponibilidad -> escribe Disponible (vacio = disponible, "no" = agotado) en la carta
+ *   producto       -> añade un producto nuevo a la carta (nombre, precio, categoria, con refresco)
  * ========================================================================== */
 
 const CARTA_GID = 1419609544;
@@ -229,6 +230,7 @@ function handleStaff_(p) {
       case 'servir': return cambiarEstado_(p.id, 'servida', p.camarero);
       case 'liberar': return liberarMesa_(p.mesa);
       case 'disponibilidad': return setDisponibilidad_(p.productoId, p.disponible);
+      case 'producto': return crearProducto_(p);
       default: throw new Error('Accion desconocida.');
     }
   } catch (err) {
@@ -304,6 +306,86 @@ function agotados_() {
   return lista;
 }
 
+// Lee la carta una sola vez: ids agotados y categorias en el orden de la hoja.
+function datosCarta_() {
+  const valores = cartaSheet_().getDataRange().getValues();
+  const agotados = [];
+  const categorias = [];
+  if (valores.length < 2) return { agotados: agotados, categorias: categorias };
+  const h = valores[0].map(function (x) { return String(x).trim().toLowerCase(); });
+  const iId = h.indexOf('id'), iDisp = h.indexOf('disponible'), iCat = h.indexOf('categoria');
+  for (let i = 1; i < valores.length; i++) {
+    const id = iId > -1 ? String(valores[i][iId]).trim() : '';
+    if (id && iDisp > -1 && esAgotado_(valores[i][iDisp])) agotados.push(id);
+    const cat = iCat > -1 ? String(valores[i][iCat]).trim() : '';
+    if (cat && categorias.indexOf(cat) === -1) categorias.push(cat);
+  }
+  return { agotados: agotados, categorias: categorias };
+}
+
+function normTexto_(s) {
+  return String(s === null || s === undefined ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function limpiarTexto_(s, max) {
+  return String(s === null || s === undefined ? '' : s).replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+function parsePrecio_(valor) {
+  const t = String(valor === null || valor === undefined ? '' : valor).replace(',', '.').trim();
+  if (!/^\d{1,2}(\.\d{1,2})?$/.test(t) || parseFloat(t) <= 0) throw new Error('Precio no valido (ejemplo: 2,50).');
+  return Math.round(parseFloat(t) * 100) / 100;
+}
+
+// Añade un producto a la carta. La categoria se compara sin tildes ni mayusculas con las que ya existen
+// y, si coincide, se usa el nombre exacto de la hoja: nunca se crea "cervezas" al lado de "Cerveza".
+function crearProducto_(p) {
+  const nombre = limpiarTexto_(p.nombre, 60);
+  if (!nombre) throw new Error('Falta el nombre.');
+  let categoria = limpiarTexto_(p.categoria, 30);
+  if (!categoria) throw new Error('Falta la categoria.');
+  // Un texto que empieza por = + - @ lo interpretaria Sheets como formula
+  if (/^[=+\-@]/.test(nombre) || /^[=+\-@]/.test(categoria)) throw new Error('El nombre y la categoria no pueden empezar por = + - @.');
+  const precio = parsePrecio_(p.precio);
+  const conRefresco = p.conRefresco === true || p.conRefresco === 'true';
+
+  return conCerrojo_(function () {
+    const hoja = cartaSheet_();
+    const valores = hoja.getDataRange().getValues();
+    const h = valores[0].map(function (x) { return String(x).trim().toLowerCase(); });
+    const col = function (n) { const i = h.indexOf(n); if (i === -1) throw new Error('A la carta le falta la columna "' + n + '".'); return i; };
+    const iNombre = col('producto'), iPrecio = col('precio'), iCat = col('categoria'), iCustom = col('personalizable'), iId = col('id');
+
+    let maxId = 0;
+    let categoriaExacta = null;
+    for (let i = 1; i < valores.length; i++) {
+      const fila = valores[i];
+      const m = /^p(\d+)$/.exec(String(fila[iId]).trim());
+      if (m) maxId = Math.max(maxId, parseInt(m[1], 10));
+      const cat = String(fila[iCat]).trim();
+      if (cat && normTexto_(cat) === normTexto_(categoria) && !categoriaExacta) categoriaExacta = cat;
+    }
+    if (categoriaExacta) categoria = categoriaExacta;
+    for (let i = 1; i < valores.length; i++) {
+      if (normTexto_(valores[i][iNombre]) === normTexto_(nombre) && normTexto_(valores[i][iCat]) === normTexto_(categoria)) {
+        throw new Error('Ya existe "' + String(valores[i][iNombre]).trim() + '" en ' + categoria + '.');
+      }
+    }
+
+    const id = 'p' + String(maxId + 1).padStart(3, '0');
+    const fila = new Array(h.length).fill('');
+    fila[iNombre] = nombre;
+    fila[iPrecio] = precio;
+    fila[iCat] = categoria;
+    fila[iCustom] = conRefresco ? 'Refrescos' : '';
+    fila[iId] = id;
+    hoja.getRange(hoja.getLastRow() + 1, 1, 1, h.length).setValues([fila]);
+    SpreadsheetApp.flush();
+    return { ok: true, producto: { id: id, nombre: nombre, precio: precio, categoria: categoria, custom: conRefresco ? 'Refrescos' : '' }, categoriaNueva: !categoriaExacta };
+  });
+}
+
 function setDisponibilidad_(productoId, disponible) {
   const id = String(productoId || '').trim();
   if (!/^[A-Za-z0-9_-]{1,20}$/.test(id)) throw new Error('Producto invalido.');
@@ -350,7 +432,8 @@ function estadoCompleto_() {
       if (String(f[5]) !== 'cerrada' && Number(f[1]) >= limite) comandas.push(filaComanda_(f));
     });
   }
-  return { ok: true, now: Date.now(), agotados: agotados_(), comandas: comandas };
+  const carta = datosCarta_();
+  return { ok: true, now: Date.now(), agotados: carta.agotados, categorias: carta.categorias, comandas: comandas };
 }
 
 function validarComanda_(p) {

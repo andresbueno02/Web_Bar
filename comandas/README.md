@@ -12,6 +12,11 @@ App privada para el equipo de Atlantida Cafe. Se abre en `https://atlantidacafe.
 - **Agotados**: pestaña *Agotados* (o pulsación larga sobre un producto en la mesa). Escribe `no` en la columna
   `Disponible` de la hoja de carta, así que la web de clientes lo refleja también (la hoja publicada puede tardar unos
   minutos en actualizarse). Reponer deja la celda vacía.
+- **Añadir productos**: pestaña *Añadir* (nombre, precio, categoría y si se sirve con refresco). La categoría es un
+  desplegable con las que ya existen en la hoja (así no se duplican por una mayúscula o una tilde) y una opción
+  «Nueva categoría…» para crear otra. Escribe una fila nueva en la hoja de la carta con el siguiente `id`; en la web
+  de clientes sale en unos minutos, cuando la hoja publicada se actualiza (en este móvil sale al instante). No se puede
+  editar ni borrar desde la app: eso se hace en el Sheet.
 - **Sin conexión**: las comandas se guardan en el móvil y se reenvían solas al volver la red. Cada comanda lleva un id
   único, así que un reintento nunca la duplica.
 

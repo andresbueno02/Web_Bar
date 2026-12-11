@@ -30,7 +30,10 @@
     carts: LS.get('cm_carts', {}),
     online: true, lastSync: 0,
     sheet: null, opt: null, loginError: '', freeArm: false,
-    aq: '', aonly: false, busy: {}
+    aq: '', aonly: false, busy: {},
+    add: { name: '', price: '', cat: '', newCat: '', ref: false, err: '' },   // formulario de «Añadir producto»
+    catsServer: [],                    // categorías leídas en vivo de la hoja
+    added: LS.get('cm_added', [])      // productos añadidos desde esta app que la hoja publicada aún no trae
   };
   var lastSig = '';
 
@@ -88,6 +91,16 @@
     }
     return out;
   }
+  // La carta que lee la app sale de la hoja publicada, que tarda unos minutos en reflejar los cambios.
+  // Los productos añadidos desde aquí se conservan en este móvil hasta que aparecen en esa hoja (o pasan 90 min).
+  function mergeAdded(items) {
+    var ahora = Date.now(), ids = {};
+    items.forEach(function (it) { ids[it.id] = 1; });
+    S.added = S.added.filter(function (a) { return !ids[a.id] && ahora - a.ts < 90 * 60 * 1000; });
+    LS.set('cm_added', S.added);
+    return items.concat(S.added.map(function (a) { return a.item; }));
+  }
+  var lastMenuLoad = Date.now();
   function setMenu(items) {
     S.menu = items;
     var seen = {}; S.cats = [];
@@ -98,8 +111,9 @@
     if (!S.cat || S.cats.indexOf(S.cat) === -1) S.cat = S.cats[0] || null;
   }
   function loadMenu() {
+    lastMenuLoad = Date.now();
     var cache = LS.get('cm_carta', null);
-    if (cache && cache.length) setMenu(cache);
+    if (cache && cache.length) setMenu(mergeAdded(cache));
     var ctrl = new AbortController(), timer = setTimeout(function () { ctrl.abort(); }, CFG.FETCH_TIMEOUT_MS);
     var url = CFG.CARTA_CSV_URL + (CFG.CARTA_CSV_URL.indexOf('?') > -1 ? '&' : '?') + 't=' + Date.now();
     return fetch(url, { signal: ctrl.signal }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
@@ -107,7 +121,7 @@
         clearTimeout(timer);
         var items = parseMenu(t);
         if (!items || !items.length) throw new Error('Carta vacía');
-        LS.set('cm_carta', items); setMenu(items); S.menuError = '';
+        LS.set('cm_carta', items); setMenu(mergeAdded(items)); S.menuError = '';
       })
       .catch(function () { clearTimeout(timer); S.menuError = S.menu.length ? '' : 'No se pudo cargar la carta. Comprueba la conexión.'; })
       .then(function () { render(); });
@@ -240,18 +254,49 @@
       '<input class="field search" id="asearch" type="search" placeholder="Buscar producto…" value="' + esc(S.aq) + '" aria-label="Buscar producto" style="min-height:48px;font-size:17px">' +
       '<label class="toggle-only"><input type="checkbox" id="aonly"' + (S.aonly ? ' checked' : '') + '> Solo agotados</label>' + (html || '<p class="sub">Sin resultados.</p>');
   }
+  /* ---------- añadir producto ---------- */
+  var CON_REFRESCO_POR_DEFECTO = ['ron', 'whisky', 'ginebra', 'vodka'];
+  function categoriasDisponibles() {
+    var vistas = {}, out = [];
+    S.cats.concat(S.catsServer).forEach(function (c) { var k = norm(c); if (c && !vistas[k]) { vistas[k] = 1; out.push(c); } });
+    return out;
+  }
+  function categoriaElegida() { return S.add.cat === '__nueva' ? S.add.newCat.replace(/\s+/g, ' ').trim() : S.add.cat; }
+  function anadirHtml() {
+    var f = S.add;
+    return '<h1 class="title">Añadir</h1><p class="sub">Producto nuevo para la carta. Se ve en la web en unos minutos.</p><div class="aform">' +
+      '<label for="a-name">Nombre</label><input id="a-name" class="field" type="text" maxlength="60" autocomplete="off" value="' + esc(f.name) + '">' +
+      '<label for="a-price">Precio (€)</label><input id="a-price" class="field" type="text" inputmode="decimal" placeholder="2,50" autocomplete="off" value="' + esc(f.price) + '">' +
+      '<label for="a-cat">Categoría</label><select id="a-cat" class="selectf"><option value="">Elige una categoría…</option>' +
+      categoriasDisponibles().map(function (c) { return '<option value="' + esc(c) + '"' + (f.cat === c ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') +
+      '<option value="__nueva"' + (f.cat === '__nueva' ? ' selected' : '') + '>＋ Nueva categoría…</option></select>' +
+      (f.cat === '__nueva' ? '<label for="a-newcat">Nombre de la nueva categoría</label><input id="a-newcat" class="field" type="text" maxlength="30" autocomplete="off" value="' + esc(f.newCat) + '">' : '') +
+      '<div class="tg" style="margin-top:16px"><button class="tog" data-act="aref" aria-pressed="' + f.ref + '">Se sirve con refresco</button></div>' +
+      '<p class="hint" style="margin:0 0 6px">Actívalo en copas y combinados: al pedirlos preguntará con qué refresco.</p>' +
+      '<p class="err" role="alert">' + esc(f.err) + '</p><button class="btn" data-act="arev">Revisar y añadir</button></div>';
+  }
+  function addConfirmSheet() {
+    var f = S.add, cat = categoriaElegida(), precio = parseFloat(f.price.replace(',', '.'));
+    var nueva = f.cat === '__nueva' && !categoriasDisponibles().some(function (c) { return norm(c) === norm(cat); });
+    return '<div class="sh-h"><h2>Revisa</h2><button class="ibtn" data-act="close" aria-label="Cerrar">×</button></div>' +
+      '<div class="ord"><ul><li><b>' + esc(f.name.trim()) + '</b></li><li>' + eur(precio) + '</li><li>Categoría: ' + esc(cat) + (nueva ? ' (nueva)' : '') + '</li><li>' + (f.ref ? 'Se sirve con refresco' : 'Sin refresco') + '</li></ul></div>' +
+      '<p class="sub">Saldrá en la carta de la web en unos minutos. Para corregirlo después hay que editarlo en el Sheet.</p>' +
+      '<button class="btn" data-act="addgo"' + (S.busy.add ? ' disabled' : '') + '>' + (S.busy.add ? 'Añadiendo…' : 'Añadir a la carta') + '</button>' +
+      '<button class="btn ghost" data-act="close" style="margin-top:8px">Volver</button>';
+  }
   function dockHtml() {
     var n = S.tab === 'mesas' && S.mesa != null ? count(cart()) : 0;
     var listas = CFG.MESAS.filter(function (m) { return statusOf(m) === 'lista'; }).length;
     return (n ? '<button class="cartbar" data-act="cart"><span>' + n + (n === 1 ? ' artículo' : ' artículos') + '</span><span>Revisar y enviar ›</span></button>' : '') +
       '<nav class="tabs" aria-label="Secciones"><button data-act="tab" data-v="mesas"' + (S.tab === 'mesas' ? ' aria-current="page"' : '') + '>Mesas' + (listas ? '<span class="n">' + listas + '</span>' : '') + '</button>' +
-      '<button data-act="tab" data-v="agotados"' + (S.tab === 'agotados' ? ' aria-current="page"' : '') + '>Agotados</button></nav>';
+      '<button data-act="tab" data-v="agotados"' + (S.tab === 'agotados' ? ' aria-current="page"' : '') + '>Agotados</button>' +
+      '<button data-act="tab" data-v="anadir"' + (S.tab === 'anadir' ? ' aria-current="page"' : '') + '>Añadir</button></nav>';
   }
   function render() {
     var y = window.scrollY;
     var app = $('#app');
     if (!S.session) { app.innerHTML = loginHtml(); return; }
-    var body = S.tab === 'agotados' ? agotadosHtml() : S.mesa == null ? mesasHtml() : mesaHtml();
+    var body = S.tab === 'agotados' ? agotadosHtml() : S.tab === 'anadir' ? anadirHtml() : S.mesa == null ? mesasHtml() : mesaHtml();
     app.innerHTML = '<div class="shell">' + topHtml() + bannerHtml() + body + '</div><div class="dock"><div class="dock-in">' + dockHtml() + '</div></div>';
     window.scrollTo(0, y);
     lastSig = signature();
@@ -310,7 +355,7 @@
   function renderSheet() {
     var s = $('#sheet');
     if (!S.sheet) { s.hidden = true; return; }
-    $('#sheetbody').innerHTML = S.sheet === 'cart' ? cartSheet() : S.sheet === 'opt' ? optSheet() : S.sheet === 'avail' ? availSheet() : accountSheet();
+    $('#sheetbody').innerHTML = S.sheet === 'cart' ? cartSheet() : S.sheet === 'opt' ? optSheet() : S.sheet === 'avail' ? availSheet() : S.sheet === 'addconfirm' ? addConfirmSheet() : accountSheet();
     s.hidden = false;
   }
   function toast(msg) {
@@ -327,7 +372,7 @@
   function sync() {
     if (!S.session) return Promise.resolve();
     return api('state').then(function (j) {
-      S.comandas = j.comandas || []; S.agotados = new Set(j.agotados || []); S.synced = true; S.online = true; S.lastSync = Date.now();
+      S.comandas = j.comandas || []; S.catsServer = j.categorias || S.catsServer; S.agotados = new Set(j.agotados || []); S.synced = true; S.online = true; S.lastSync = Date.now();
       LS.set('cm_state', { comandas: S.comandas, agotados: j.agotados || [] });
     }).catch(function (e) {
       if (e.kind === 'auth') { logout(e.message); return; }
@@ -391,7 +436,7 @@
       S.busy.login = true; S.loginError = ''; render();
       api('state', { pin: pin }).then(function (j) {
         S.session = { pin: pin, who: who }; LS.set('cm_session', S.session);
-        S.comandas = j.comandas || []; S.agotados = new Set(j.agotados || []); S.synced = true; S.online = true; S.lastSync = Date.now();
+        S.comandas = j.comandas || []; S.catsServer = j.categorias || S.catsServer; S.agotados = new Set(j.agotados || []); S.synced = true; S.online = true; S.lastSync = Date.now();
         delete S.busy.login; render(); flushQueue();
       }).catch(function (e) {
         delete S.busy.login;
@@ -468,7 +513,39 @@
     availgo: function (d) { var it = findItem(d.id); S.sheet = null; renderSheet(); if (it) setAvail(it, !avail(it)); },
     account: function () { openSheet('account'); },
     setwho: function (d) { S.session.who = d.v; LS.set('cm_session', S.session); LS.set('cm_who', d.v); renderSheet(); render(); },
-    logout: function () { logout(''); }
+    logout: function () { logout(''); },
+    aref: function () { S.add.ref = !S.add.ref; render(); },
+    arev: function () {
+      var f = S.add, cat = categoriaElegida(), precio = f.price.replace(',', '.').trim();
+      f.err = '';
+      if (!f.name.trim()) f.err = 'Escribe el nombre.';
+      else if (!/^\d{1,2}(\.\d{1,2})?$/.test(precio) || parseFloat(precio) <= 0) f.err = 'Precio no válido (ejemplo: 2,50).';
+      else if (!f.cat) f.err = 'Elige una categoría.';
+      else if (!cat) f.err = 'Escribe el nombre de la nueva categoría.';
+      else if (/^[=+\-@]/.test(f.name.trim()) || /^[=+\-@]/.test(cat)) f.err = 'No puede empezar por = + - @.';
+      else if (S.menu.some(function (m) { return norm(m.name) === norm(f.name) && norm(m.cat) === norm(cat); })) f.err = 'Ya existe «' + f.name.trim() + '» en ' + cat + '.';
+      if (f.err) { render(); return; }
+      openSheet('addconfirm');
+    },
+    addgo: function () {
+      var f = S.add;
+      if (S.busy.add) return;
+      S.busy.add = true; renderSheet();
+      api('producto', { nombre: f.name.trim(), precio: f.price.trim(), categoria: categoriaElegida(), conRefresco: f.ref }).then(function (j) {
+        var p = j.producto;
+        var item = { id: p.id, name: p.nombre, price: p.precio, cat: p.categoria, custom: p.custom || '', csvAvail: true };
+        S.added.push({ id: p.id, ts: Date.now(), item: item }); LS.set('cm_added', S.added);
+        S.menu.push(item); setMenu(S.menu);
+        if (S.catsServer.indexOf(p.categoria) === -1) S.catsServer.push(p.categoria);
+        S.add = { name: '', price: '', cat: p.categoria, newCat: '', ref: f.ref, err: '' };
+        S.sheet = null; renderSheet(); render();
+        toast('Añadido: ' + p.nombre);
+      }).catch(function (e) {
+        if (e.kind === 'auth') { logout(e.message); return; }
+        S.add.err = e.kind === 'net' ? 'Sin conexión: no se pudo añadir. Mira en Mesas si llegó antes de repetirlo.' : e.message;
+        S.sheet = null; renderSheet(); render();
+      }).then(function () { delete S.busy.add; });
+    }
   };
 
   document.addEventListener('click', function (e) {
@@ -498,8 +575,21 @@
   ['pointerup', 'pointercancel', 'pointermove', 'scroll'].forEach(function (ev) { document.addEventListener(ev, function () { clearTimeout(pressTimer); }, true); });
   document.addEventListener('contextmenu', function (e) { if (e.target.closest('.prod')) e.preventDefault(); });
 
+  document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (t.id === 'a-name') S.add.name = t.value;
+    else if (t.id === 'a-price') S.add.price = t.value;
+    else if (t.id === 'a-newcat') S.add.newCat = t.value;
+  });
+  document.addEventListener('change', function (e) {
+    if (e.target.id !== 'a-cat') return;
+    S.add.cat = e.target.value; S.add.err = '';
+    S.add.ref = CON_REFRESCO_POR_DEFECTO.indexOf(norm(S.add.cat)) > -1;   // copas: con refresco por defecto
+    render();
+  });
+
   /* ---------- arranque ---------- */
-  function poll() { if (document.visibilityState === 'visible' && S.session) { sync(); if (S.queue.some(function (q) { return !q.error; })) flushQueue(); } }
+  function poll() { if (document.visibilityState === 'visible' && S.session) { sync(); if (Date.now() - lastMenuLoad > 300000) loadMenu(); if (S.queue.some(function (q) { return !q.error; })) flushQueue(); } }
   setInterval(poll, CFG.POLL_MS);
   document.addEventListener('visibilitychange', poll);
   window.addEventListener('online', poll);

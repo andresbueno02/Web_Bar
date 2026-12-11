@@ -5,7 +5,7 @@
  * - Fuentes e iconos (casi nunca cambian): se sirven de caché al instante y se refrescan en segundo plano.
  * - Carta (Google Sheets) y Apps Script: nunca pasan por aquí (la app guarda su propia copia de la carta y maneja
  *   los errores de red de las comandas). Sube VERSION al cambiar archivos para renovar la caché. */
-var VERSION = 'marchando-v8';
+var VERSION = 'marchando-v9';
 var ESPERA_RED_MS = 2500;
 var SHELL = [
   './', 'index.html', 'comandas.css', 'comandas.js', 'config.js', 'manifest.webmanifest',

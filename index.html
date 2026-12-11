@@ -72,7 +72,7 @@
 
   <link rel="preload" href="fonts/BigShouldersDisplay.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="fonts/fonts.css">
-  <link rel="stylesheet" href="style.css?v=20261210f">
+  <link rel="stylesheet" href="style.css?v=20261211b">
 </head>
 <body>
   <a class="skip" href="#content">Ir a la carta</a>
@@ -221,13 +221,30 @@
       <p class="option-modal-error hidden" id="option-modal-error" role="alert"></p>
     </div>
 
+    <!-- Té frío: normal, con gas o bubble tea (sabores = productos de la categoría oculta «_Bubble» del Sheet) -->
+    <div id="tefrio-options" class="coffee-options hidden">
+      <div class="field-row">
+        <label for="tefrio-tipo">Tipo</label>
+        <select id="tefrio-tipo" class="select">
+          <option value="">Normal</option>
+          <option value="gas">Con gas</option>
+          <option value="bubble">Bubble tea</option>
+        </select>
+      </div>
+      <div class="field-row hidden" id="row-bubble">
+        <label for="tefrio-sabor">Sabor del bubble</label>
+        <select id="tefrio-sabor" class="select"></select>
+      </div>
+      <p class="option-modal-error hidden" id="tefrio-error" role="alert"></p>
+    </div>
+
     <div class="modal-actions">
       <button class="btn ghost" id="option-modal-cancel" type="button">Cancelar</button>
       <button class="btn" id="option-modal-confirm" type="button">Añadir</button>
     </div>
   </div>
 
-  <script src="ilustraciones.js?v=20261210f"></script>
-  <script src="app.js?v=20261210f"></script>
+  <script src="ilustraciones.js?v=20261211b"></script>
+  <script src="app.js?v=20261211b"></script>
 </body>
 </html>

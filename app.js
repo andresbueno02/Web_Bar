@@ -46,6 +46,10 @@ const COFFEE_EXCLUDED_PRODUCTS = new Set([
   'descafeinado de sobre'
 ]);
 const BEBIDAS_CON_LECHE = new Set(['colacao', 'descafeinado de sobre']);
+// Una categoría que empieza por «_» es un extra (p. ej. «_Bubble» con los sabores): no sale en la carta ni en las búsquedas
+// Suplemento sobre el precio del té frío: normal 2,00 €, con gas 2,50 €, bubble tea 3,00 €
+const TEFRIO_EXTRA = { gas: 0.5, bubble: 1 };
+const esCategoriaOculta = cat => String(cat || '').charAt(0) === '_';
 const COFFEE_TYPES_REGEX = /^(Solo|Cortado|Mitad|Sombra|Nube|Manchado)(?:,|$)/;
 
 // --- CONFIGURATION LINKS (FALLBACK & SHEET DB) ---
@@ -117,6 +121,11 @@ const coffeeMilkEl = document.getElementById('coffee-milk');
 const milkLabel = document.getElementById('milk-label');
 const rowType = document.getElementById('row-type');
 const rowDecaf = document.getElementById('row-decaf');
+const tefrioOptionsEl = document.getElementById('tefrio-options');
+const tefrioTipoEl = document.getElementById('tefrio-tipo');
+const tefrioSaborEl = document.getElementById('tefrio-sabor');
+const rowBubble = document.getElementById('row-bubble');
+const tefrioErrorEl = document.getElementById('tefrio-error');
 const optionModalError = document.getElementById('option-modal-error');
 const optionModalCancel = document.getElementById('option-modal-cancel');
 const optionModalConfirm = document.getElementById('option-modal-confirm');
@@ -349,6 +358,16 @@ function setupEventListeners() {
 
     if (optionModalMode === 'select') {
       addToCart(pendingOptionItem, optionModalSelect.value);
+    } else if (optionModalMode === 'tefrio') {
+      const tipo = tefrioTipoEl.value;
+      if (tipo === 'bubble' && !tefrioSaborEl.value) {
+        tefrioErrorEl.textContent = 'Elige el sabor del bubble.';
+        tefrioErrorEl.classList.remove('hidden');
+        tefrioSaborEl.focus();
+        return;
+      }
+      const opcion = tipo === 'gas' ? 'Con gas' : tipo === 'bubble' ? `Bubble ${tefrioSaborEl.value}` : null;
+      addToCart(pendingOptionItem, opcion, true, TEFRIO_EXTRA[tipo] || 0);
     } else {
       // Café, infusión o chai: mismo texto que la app de camareros (tipo, descafeinado, leche, azúcar)
       if (pendingNeedsType && !coffeeTypeEl.value) {
@@ -381,6 +400,11 @@ function setupEventListeners() {
     if (e.key === 'Escape' && !optionModal.classList.contains('hidden')) {
       closeOptionModal();
     }
+  });
+
+  tefrioTipoEl.addEventListener('change', () => {
+    rowBubble.classList.toggle('hidden', tefrioTipoEl.value !== 'bubble');
+    tefrioErrorEl.classList.add('hidden');
   });
 
   // Escape cierra el pedido (el modal de opciones tiene su propio Escape)
@@ -635,6 +659,7 @@ function buildGroups() {
   const porCategoria = new Map();
   menuData.forEach(item => {
     const cat = item.category || 'Otros';
+    if (esCategoriaOculta(cat)) return;
     if (!porCategoria.has(cat)) porCategoria.set(cat, []);
     porCategoria.get(cat).push(item);
   });
@@ -721,13 +746,14 @@ function categoryHTML(g) {
     <a class="back" href="#inicio">‹ Carta</a>
     <div class="cat-head"><h1 id="page-title" tabindex="-1">${escapeHTML(g.name)}</h1><p>${productosTexto(g.count)}</p></div>
     ${tabs}
+    ${normalizeText(sub.cat) === 'te frio' ? `<p class="nota-precios">Con gas +${priceText(TEFRIO_EXTRA.gas)} · Bubble tea +${priceText(TEFRIO_EXTRA.bubble)}</p>` : ''}
     ${sub.items.map(item => rowHTML(item, false)).join('')}
   </div>`;
 }
 
 function resultsHTML(q) {
   const encontrados = menuData
-    .filter(item => normalizeText(item.name).includes(q))
+    .filter(item => !esCategoriaOculta(item.category) && normalizeText(item.name).includes(q))
     .sort((a, b) => {
       const aEmpieza = normalizeText(a.name).startsWith(q) ? 0 : 1;
       const bEmpieza = normalizeText(b.name).startsWith(q) ? 0 : 1;
@@ -806,6 +832,7 @@ function drinkKind(item) {
   const cat = normalizeText(item.category);
   if (cat === 'infusiones') return 'infusion';
   if (cat === 'chai') return 'chai';
+  if (cat === 'te frio') return 'tefrio';   // normal, con gas o bubble tea
   // Colacao y descafeinado de sobre: leche + azúcar, como el chai (sin tipo de café)
   if ((cat === 'cafes' || cat === 'cafe') && BEBIDAS_CON_LECHE.has(normalizeText(item.name))) return 'chai';
   // Café bombón: solo se elige el azúcar
@@ -813,7 +840,38 @@ function drinkKind(item) {
   return null;
 }
 
+// Té frío: Normal (por defecto), Con gas o Bubble tea con sabor (solo los sabores que no estén agotados)
+function openTefrioModal(item) {
+  pendingOptionItem = item;
+  optionModalMode = 'tefrio';
+  optionModalTitle.textContent = `${item.name} — personaliza tu té`;
+  optionModalSelect.classList.add('hidden');
+  coffeeOptionsEl.classList.add('hidden');
+  tefrioOptionsEl.classList.remove('hidden');
+  const sabores = menuData.filter(p => normalizeText(p.category) === '_bubble' && p.available !== false);
+  tefrioSaborEl.innerHTML = sabores.map(p => `<option value="${escapeHTML(p.name)}">${escapeHTML(p.name)}</option>`).join('');
+  const opcionBubble = [...tefrioTipoEl.options].find(o => o.value === 'bubble');
+  // Cada opción enseña su precio final
+  const base = typeof item.price === 'number' ? item.price : 0;
+  const conPrecio = (nombre, extra) => `${nombre} · ${priceText(base + extra)}`;
+  tefrioTipoEl.options[0].textContent = conPrecio('Normal', 0);
+  [...tefrioTipoEl.options].find(o => o.value === 'gas').textContent = conPrecio('Con gas', TEFRIO_EXTRA.gas);
+  opcionBubble.disabled = sabores.length === 0;
+  opcionBubble.textContent = sabores.length ? conPrecio('Bubble tea', TEFRIO_EXTRA.bubble) : 'Bubble tea (agotado)';
+  tefrioTipoEl.value = '';
+  rowBubble.classList.add('hidden');
+  tefrioErrorEl.textContent = '';
+  tefrioErrorEl.classList.add('hidden');
+  optionOverlay.classList.remove('hidden');
+  optionModal.classList.remove('hidden');
+}
+
 function openDrinkModal(item, kind) {
+  if (kind === 'tefrio') {
+    openTefrioModal(item);
+    return;
+  }
+  tefrioOptionsEl.classList.add('hidden');
   // El capuchino siempre es igual: no pide tipo de café. Infusiones y chais tampoco.
   const sinTipo = kind !== 'coffee' || normalizeText(item.name).includes('capuch');
   pendingOptionItem = item;
@@ -869,6 +927,7 @@ function handleAddClick(item) {
     optionModalMode = 'select';
     optionModalTitle.textContent = `${item.name} — elige tu opción`;
     coffeeOptionsEl.classList.add('hidden');
+    tefrioOptionsEl.classList.add('hidden');
     optionModalSelect.classList.remove('hidden');
     const sinRefrescoOption = `<option value="">Sin refresco (solo o con hielo)</option>`;
     optionModalSelect.innerHTML = sinRefrescoOption + pool.map(p => `<option value="${escapeHTML(p.name)}">${escapeHTML(p.name)}</option>`).join('');
@@ -885,7 +944,7 @@ function closeOptionModal() {
   optionModal.classList.add('hidden');
 }
 
-function addToCart(item, opcion, literal) {
+function addToCart(item, opcion, literal, extra) {
   const key = item.name + '|' + (opcion || '');
   const existing = cart.find(line => line.key === key);
   if (existing) {
@@ -895,7 +954,7 @@ function addToCart(item, opcion, literal) {
     cart.push({
       key: key,
       name: item.name,
-      price: typeof item.price === 'number' ? item.price : 0,
+      price: (typeof item.price === 'number' ? item.price : 0) + (extra || 0),
       quantity: 1,
       opcion: opcion || null,
       literal: !!literal   // true: la opción ya es una frase completa (no se le antepone «con»)

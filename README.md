@@ -23,7 +23,7 @@ La web lee dos pestañas de un Sheet **publicado en la web** (ID `2PACX…` en `
 | `Disponible` | Vacío = disponible; `no`, `false` o `0` = agotado (se ve tachado). La app de camareros escribe aquí. |
 | `id` | Identificador único (`p001`…). La app de camareros lo necesita. |
 
-Los productos nuevos aparecen solos. No se usan fotos: cada producto lleva un dibujo según su categoría y nombre.
+Los productos nuevos aparecen solos. Una categoría cuyo nombre empieza por `_` (por ejemplo `_Bubble`, con los sabores del bubble tea) es un extra: no sale en la carta ni en las búsquedas, solo como opción al pedir y en la pestaña *Agotados* de la app. No se usan fotos: cada producto lleva un dibujo según su categoría y nombre.
 
 **Pestaña `Config`** (`gid=331338235`), columnas `Clave` y `Valor`:
 

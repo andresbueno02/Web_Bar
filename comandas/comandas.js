@@ -104,7 +104,7 @@
   function setMenu(items) {
     S.menu = items;
     var seen = {}; S.cats = [];
-    items.forEach(function (it) { if (!seen[it.cat]) { seen[it.cat] = 1; S.cats.push(it.cat); } });
+    items.forEach(function (it) { if (!esOculta(it.cat) && !seen[it.cat]) { seen[it.cat] = 1; S.cats.push(it.cat); } });
     var orig = S.cats.slice();
     var ord = function (c) { var i = CFG.CAT_ORDER.indexOf(c); return i === -1 ? 999 + orig.indexOf(c) : i; };
     S.cats.sort(function (a, b) { return ord(a) - ord(b); });
@@ -130,6 +130,10 @@
 
   /* ---------- opciones de producto (igual que la web de clientes) ---------- */
   var COFFEE_EXCL = ['cafe bombon', 'colacao', 'descafeinado de sobre'];
+  // Una categoría que empieza por «_» es un extra (p. ej. «_Bubble» con los sabores): no sale en la carta ni en las
+  // búsquedas, pero se puede marcar agotado desde la pestaña Agotados.
+  var esOculta = function (cat) { return String(cat).charAt(0) === '_'; };
+  var saboresBubble = function () { return S.menu.filter(function (p) { return norm(p.cat) === '_bubble'; }); };
   var CON_LECHE = ['colacao', 'descafeinado de sobre'];
   var TIPOS = ['Solo', 'Cortado', 'Mitad', 'Sombra', 'Nube', 'Manchado'];
   var LECHES_INFUSION = ['Agua', 'Leche', 'Leche sin lactosa', 'Leche vegetal'];
@@ -144,6 +148,7 @@
     if (cat === 'infusiones') return 'infusion';
     // Tipo 'chai' = bebida con leche: chai, Colacao y descafeinado de sobre (leche + azúcar, sin tipo de café)
     if (cat === 'chai') return 'chai';
+    if (cat === 'te frio') return 'tefrio';   // normal, con gas o bubble tea
     if ((cat === 'cafes' || cat === 'cafe') && CON_LECHE.indexOf(norm(it.name)) > -1) return 'chai';
     if ((cat === 'cafes' || cat === 'cafe') && norm(it.name) === 'cafe bombon') return 'azucar'; // el bombón solo lleva azúcar
     if (it.custom) {
@@ -223,7 +228,7 @@
   function mesaHtml() {
     var st = statusOf(S.mesa), orders = ordersOf(S.mesa);
     var q = norm(S.q);
-    var list = q ? S.menu.filter(function (p) { return norm(p.name).indexOf(q) > -1; }) : S.menu.filter(function (p) { return p.cat === S.cat; });
+    var list = q ? S.menu.filter(function (p) { return !esOculta(p.cat) && norm(p.name).indexOf(q) > -1; }) : S.menu.filter(function (p) { return p.cat === S.cat; });
     var c = cart();
     var grid = list.map(function (it) {
       var n = c.filter(function (l) { return l.productoId === it.id; }).reduce(function (a, l) { return a + l.qty; }, 0);
@@ -246,7 +251,7 @@
     var rows = S.menu.filter(function (p) { return (!q || norm(p.name).indexOf(q) > -1) && (!S.aonly || !avail(p)); });
     var html = '', last = null;
     rows.forEach(function (p) {
-      if (p.cat !== last) { html += '<h2 class="acat">' + esc(p.cat) + '</h2>'; last = p.cat; }
+      if (p.cat !== last) { html += '<h2 class="acat">' + esc(esOculta(p.cat) ? p.cat.slice(1) + ' (extra)' : p.cat) + '</h2>'; last = p.cat; }
       var ok = avail(p);
       html += '<div class="arow"><span class="an">' + esc(p.name) + '</span><button class="sw' + (ok ? '' : ' off') + '" data-act="avail" data-id="' + esc(p.id) + '"' + (S.busy['a' + p.id] ? ' disabled' : '') + ' aria-label="' + esc(p.name) + ': ' + (ok ? 'disponible, tocar para agotar' : 'agotado, tocar para reponer') + '">' + (ok ? 'Disponible' : 'Agotado') + '</button></div>';
     });
@@ -258,7 +263,7 @@
   var CON_REFRESCO_POR_DEFECTO = ['ron', 'whisky', 'ginebra', 'vodka'];
   function categoriasDisponibles() {
     var vistas = {}, out = [];
-    S.cats.concat(S.catsServer).forEach(function (c) { var k = norm(c); if (c && !vistas[k]) { vistas[k] = 1; out.push(c); } });
+    S.cats.concat(S.catsServer).forEach(function (c) { var k = norm(c); if (c && !esOculta(c) && !vistas[k]) { vistas[k] = 1; out.push(c); } });
     return out;
   }
   function categoriaElegida() { return S.add.cat === '__nueva' ? S.add.newCat.replace(/\s+/g, ' ').trim() : S.add.cat; }
@@ -311,6 +316,7 @@
 
   /* ---------- hojas ---------- */
   function chipB(g, v, on) { return '<button class="chip" data-act="pick" data-g="' + g + '" data-v="' + esc(v) + '" aria-pressed="' + on + '">' + esc(v) + '</button>'; }
+  function chipL(g, v, label, on) { return '<button class="chip" data-act="pick" data-g="' + g + '" data-v="' + esc(v) + '" aria-pressed="' + on + '">' + esc(label) + '</button>'; }
   function togB(g, label, on) { return '<button class="tog" data-act="tog" data-g="' + g + '" aria-pressed="' + on + '">' + label + '</button>'; }
   function cartSheet() {
     var c = cart();
@@ -330,6 +336,11 @@
     } else if (o.kind === 'infusion' || o.kind === 'chai') {
       g += '<div class="grp"><h3 class="sec">Con</h3><div class="opts">' + (o.kind === 'chai' ? LECHES_CHAI : LECHES_INFUSION).map(function (t) { return chipB('leche', t, o.leche === t); }).join('') + '</div></div>' +
         '<div class="grp"><h3 class="sec">Azúcar</h3><div class="opts">' + AZUCAR.map(function (t) { return chipB('azucar', t, o.azucar === t); }).join('') + '</div></div>';
+    } else if (o.kind === 'tefrio') {
+      var sabores = saboresBubble().filter(avail);
+      g += '<div class="grp"><h3 class="sec">Tipo</h3><div class="opts">' + chipL('tipoTe', '', 'Normal', o.tipoTe === '') + chipL('tipoTe', 'gas', 'Con gas', o.tipoTe === 'gas') +
+        (sabores.length ? chipL('tipoTe', 'bubble', 'Bubble tea', o.tipoTe === 'bubble') : '<button class="chip" disabled aria-disabled="true">Bubble tea (agotado)</button>') + '</div></div>';
+      if (o.tipoTe === 'bubble') g += '<div class="grp"><h3 class="sec">Sabor del bubble</h3><div class="opts">' + sabores.map(function (p) { return chipB('sabor', p.name, o.sabor === p.name); }).join('') + '</div></div>';
     } else if (o.kind === 'azucar') {
       g += '<div class="grp"><h3 class="sec">Azúcar</h3><div class="opts">' + AZUCAR.map(function (t) { return chipB('azucar', t, o.azucar === t); }).join('') + '</div></div>';
     } else if (o.kind === 'mix') {
@@ -454,10 +465,10 @@
       if (!avail(it)) { toast(it.name + ' está agotado'); return; }
       var k = kindOf(it);
       if (k === 'plain') { addLine(it, '', 1); render(); return; }
-      S.opt = { item: it, kind: k, tipo: '', desc: false, lac: false, veg: false, azucar: 'Sin azúcar', mixer: '', leche: k === 'chai' ? 'Leche' : 'Agua', noTipo: k === 'cafe' && esCapuchino(it), qty: 1, error: '' };
+      S.opt = { item: it, kind: k, tipo: '', desc: false, lac: false, veg: false, azucar: 'Sin azúcar', mixer: '', leche: k === 'chai' ? 'Leche' : 'Agua', tipoTe: '', sabor: '', noTipo: k === 'cafe' && esCapuchino(it), qty: 1, error: '' };
       openSheet('opt');
     },
-    pick: function (d) { S.opt[d.g] = d.v; S.opt.error = ''; renderSheet(); },
+    pick: function (d) { S.opt[d.g] = d.v; S.opt.error = ''; if (d.g === 'tipoTe' && d.v !== 'bubble') S.opt.sabor = ''; renderSheet(); },
     tog: function (d) {
       S.opt[d.g] = !S.opt[d.g];
       if (S.opt[d.g] && d.g === 'lac') S.opt.veg = false;   // una sola leche alternativa
@@ -472,6 +483,13 @@
         op = [o.noTipo ? '' : o.tipo, o.desc ? 'Descafeinado' : '', o.lac ? 'Sin lactosa' : o.veg ? 'Leche vegetal' : '', o.azucar].filter(Boolean).join(', ');
       } else if (o.kind === 'infusion' || o.kind === 'chai') op = [o.leche, o.azucar].join(', ');
       else if (o.kind === 'azucar') op = o.azucar;
+      else if (o.kind === 'tefrio') {
+        if (o.tipoTe === 'bubble') {
+          if (!o.sabor) { o.error = 'Elige el sabor del bubble.'; renderSheet(); return; }
+          if (!saboresBubble().some(function (p) { return p.name === o.sabor && avail(p); })) { o.error = 'Ese sabor se ha agotado. Elige otro.'; o.sabor = ''; renderSheet(); return; }
+          op = 'Bubble ' + o.sabor;
+        } else if (o.tipoTe === 'gas') op = 'Con gas';
+      }
       else if (o.kind === 'mix') op = o.mixer;
       addLine(o.item, op, o.qty); S.sheet = null; renderSheet(); render(); toast('Añadido: ' + o.item.name);
     },

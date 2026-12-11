@@ -101,7 +101,16 @@
     return items.concat(S.added.map(function (a) { return a.item; }));
   }
   var lastMenuLoad = Date.now();
+  function extrasMenu() {
+    var ex = CFG.EXTRAS_COMANDERO;
+    if (!ex) return [];
+    return ex.productos.map(function (p, i) {
+      return { id: 'x' + (i + 1), name: p.nombre, price: 0, cat: ex.categoria, custom: '', csvAvail: true, extra: true, especificar: !!p.especificar };
+    });
+  }
+  var esCategoriaExtra = function (c) { return !!CFG.EXTRAS_COMANDERO && norm(c) === norm(CFG.EXTRAS_COMANDERO.categoria); };
   function setMenu(items) {
+    items = items.filter(function (it) { return !it.extra; }).concat(extrasMenu());   // los extras no se guardan en la caché de la carta
     S.menu = items;
     var seen = {}; S.cats = [];
     items.forEach(function (it) { if (!esOculta(it.cat) && !seen[it.cat]) { seen[it.cat] = 1; S.cats.push(it.cat); } });
@@ -141,6 +150,7 @@
   var esCapuchino = function (it) { return /capuch/.test(norm(it.name)); }; // siempre es igual: no pide tipo de café
   var AZUCAR = ['Sin azúcar', 'Azúcar', 'Sacarina', 'Azúcar moreno'];
   function kindOf(it) {
+    if (it.extra) return it.especificar ? 'especificar' : 'plain';
     var c = norm(it.custom);
     if (c === 'cafe' || c === 'cafes') return 'cafe';
     var cat = norm(it.cat);
@@ -244,11 +254,11 @@
       '<input class="field search" id="search" type="search" placeholder="Buscar producto…" value="' + esc(S.q) + '" aria-label="Buscar producto" style="min-height:48px;font-size:17px">' +
       (q ? '' : '<div class="chips" role="group" aria-label="Categorías">' + S.cats.map(function (x) { return '<button class="chip" data-act="cat" data-v="' + esc(x) + '" aria-pressed="' + (x === S.cat) + '">' + esc(x) + '</button>'; }).join('') + '</div>') +
       (S.menuError ? '<p class="err">' + esc(S.menuError) + '</p>' : '') +
-      '<div class="pgrid">' + grid + '</div>' + (list.length ? '<p class="hint">Mantén pulsado un producto para marcarlo como agotado.</p>' : '<p class="sub">Sin resultados.</p>');
+      '<div class="pgrid">' + grid + '</div>' + (!list.length ? '<p class="sub">Sin resultados.</p>' : list.some(function (p) { return !p.extra; }) ? '<p class="hint">Mantén pulsado un producto para marcarlo como agotado.</p>' : '');
   }
   function agotadosHtml() {
     var q = norm(S.aq), total = S.menu.filter(function (p) { return !avail(p); }).length;
-    var rows = S.menu.filter(function (p) { return (!q || norm(p.name).indexOf(q) > -1) && (!S.aonly || !avail(p)); });
+    var rows = S.menu.filter(function (p) { return !p.extra && (!q || norm(p.name).indexOf(q) > -1) && (!S.aonly || !avail(p)); });
     var html = '', last = null;
     rows.forEach(function (p) {
       if (p.cat !== last) { html += '<h2 class="acat">' + esc(esOculta(p.cat) ? p.cat.slice(1) + ' (extra)' : p.cat) + '</h2>'; last = p.cat; }
@@ -263,7 +273,7 @@
   var CON_REFRESCO_POR_DEFECTO = ['ron', 'whisky', 'ginebra', 'vodka'];
   function categoriasDisponibles() {
     var vistas = {}, out = [];
-    S.cats.concat(S.catsServer).forEach(function (c) { var k = norm(c); if (c && !esOculta(c) && !vistas[k]) { vistas[k] = 1; out.push(c); } });
+    S.cats.concat(S.catsServer).forEach(function (c) { var k = norm(c); if (c && !esOculta(c) && !esCategoriaExtra(c) && !vistas[k]) { vistas[k] = 1; out.push(c); } });
     return out;
   }
   function categoriaElegida() { return S.add.cat === '__nueva' ? S.add.newCat.replace(/\s+/g, ' ').trim() : S.add.cat; }
@@ -336,6 +346,8 @@
     } else if (o.kind === 'infusion' || o.kind === 'chai') {
       g += '<div class="grp"><h3 class="sec">Con</h3><div class="opts">' + (o.kind === 'chai' ? LECHES_CHAI : LECHES_INFUSION).map(function (t) { return chipB('leche', t, o.leche === t); }).join('') + '</div></div>' +
         '<div class="grp"><h3 class="sec">Azúcar</h3><div class="opts">' + AZUCAR.map(function (t) { return chipB('azucar', t, o.azucar === t); }).join('') + '</div></div>';
+    } else if (o.kind === 'especificar') {
+      g += '<div class="grp"><h3 class="sec">¿Cuál?</h3><input id="o-texto" class="field" type="text" maxlength="60" autocomplete="off" placeholder="Ej: croissant, tarta de queso…" value="' + esc(o.texto) + '"></div>';
     } else if (o.kind === 'tefrio') {
       var sabores = saboresBubble().filter(avail);
       g += '<div class="grp"><h3 class="sec">Tipo</h3><div class="opts">' + chipL('tipoTe', '', 'Normal', o.tipoTe === '') + chipL('tipoTe', 'gas', 'Con gas', o.tipoTe === 'gas') +
@@ -465,7 +477,7 @@
       if (!avail(it)) { toast(it.name + ' está agotado'); return; }
       var k = kindOf(it);
       if (k === 'plain') { addLine(it, '', 1); render(); return; }
-      S.opt = { item: it, kind: k, tipo: '', desc: false, lac: false, veg: false, azucar: 'Sin azúcar', mixer: '', leche: k === 'chai' ? 'Leche' : 'Agua', tipoTe: '', sabor: '', noTipo: k === 'cafe' && esCapuchino(it), qty: 1, error: '' };
+      S.opt = { item: it, kind: k, tipo: '', desc: false, lac: false, veg: false, azucar: 'Sin azúcar', mixer: '', leche: k === 'chai' ? 'Leche' : 'Agua', tipoTe: '', sabor: '', texto: '', noTipo: k === 'cafe' && esCapuchino(it), qty: 1, error: '' };
       openSheet('opt');
     },
     pick: function (d) { S.opt[d.g] = d.v; S.opt.error = ''; if (d.g === 'tipoTe' && d.v !== 'bubble') S.opt.sabor = ''; renderSheet(); },
@@ -483,6 +495,7 @@
         op = [o.noTipo ? '' : o.tipo, o.desc ? 'Descafeinado' : '', o.lac ? 'Sin lactosa' : o.veg ? 'Leche vegetal' : '', o.azucar].filter(Boolean).join(', ');
       } else if (o.kind === 'infusion' || o.kind === 'chai') op = [o.leche, o.azucar].join(', ');
       else if (o.kind === 'azucar') op = o.azucar;
+      else if (o.kind === 'especificar') op = (o.texto || '').replace(/\s+/g, ' ').trim();
       else if (o.kind === 'tefrio') {
         if (o.tipoTe === 'bubble') {
           if (!o.sabor) { o.error = 'Elige el sabor del bubble.'; renderSheet(); return; }
@@ -541,6 +554,7 @@
       else if (!f.cat) f.err = 'Elige una categoría.';
       else if (!cat) f.err = 'Escribe el nombre de la nueva categoría.';
       else if (/^[=+\-@]/.test(f.name.trim()) || /^[=+\-@]/.test(cat)) f.err = 'No puede empezar por = + - @.';
+      else if (esCategoriaExtra(cat)) f.err = '«' + cat + '» es una categoría solo del comandero. Elige otra.';
       else if (S.menu.some(function (m) { return norm(m.name) === norm(f.name) && norm(m.cat) === norm(cat); })) f.err = 'Ya existe «' + f.name.trim() + '» en ' + cat + '.';
       if (f.err) { render(); return; }
       openSheet('addconfirm');
@@ -586,7 +600,7 @@
     var el = e.target.closest('.prod'); if (!el) return;
     longFired = false; clearTimeout(pressTimer);
     pressTimer = setTimeout(function () {
-      var it = findItem(el.dataset.id); if (!it) return;
+      var it = findItem(el.dataset.id); if (!it || it.extra) return;   // los extras del comandero no se agotan desde la hoja
       longFired = true; S.opt = { item: it }; openSheet('avail');
     }, 600);
   });
@@ -598,6 +612,7 @@
     if (t.id === 'a-name') S.add.name = t.value;
     else if (t.id === 'a-price') S.add.price = t.value;
     else if (t.id === 'a-newcat') S.add.newCat = t.value;
+    else if (t.id === 'o-texto' && S.opt) S.opt.texto = t.value;
   });
   document.addEventListener('change', function (e) {
     if (e.target.id !== 'a-cat') return;

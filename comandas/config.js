@@ -9,8 +9,14 @@ window.COMANDAS_CONFIG = (function () {
     CAMAREROS: ['Mamá', 'Carlos', 'Andrés', 'Virgi'],
     // Mesas 0-21 (las de los QR) más la barra.
     MESAS: (function () { var m = []; for (var i = 0; i <= 21; i++) m.push(String(i)); m.push('Barra'); return m; })(),
+    // Productos que solo existen en el comandero (no están en la hoja ni salen en la web). Sin precio.
+    // «especificar» abre un campo de texto «¿Cuál?» al pedirlos (por ejemplo, qué dulce).
+    EXTRAS_COMANDERO: {
+      categoria: 'Picoteo',
+      productos: [{ nombre: 'Frutos secos' }, { nombre: 'Patatas' }, { nombre: 'Aceitunas' }, { nombre: 'Dulces', especificar: true }]
+    },
     // Orden de las categorías en la barra de chips (las que no estén aquí van al final, en el orden de la hoja).
-    CAT_ORDER: ['Cafés', 'Chai', 'Infusiones', 'Cerveza', 'Refrescos', 'Batidos y Zumos', 'Té Frío', 'Ron', 'Whisky', 'Ginebra', 'Vodka', 'Licores', 'Cocteles', 'Coctel del Dia', 'Vinos', 'Dulces'],
+    CAT_ORDER: ['Cafés', 'Chai', 'Infusiones', 'Cerveza', 'Refrescos', 'Batidos y Zumos', 'Té Frío', 'Picoteo', 'Ron', 'Whisky', 'Ginebra', 'Vodka', 'Licores', 'Cocteles', 'Coctel del Dia', 'Vinos', 'Dulces'],
     POLL_MS: 8000,
     FETCH_TIMEOUT_MS: 25000,
     MAX_CANTIDAD_LINEA: 20

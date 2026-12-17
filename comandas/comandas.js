@@ -26,7 +26,7 @@
     menu: [], cats: [], menuError: '',
     agotados: new Set(cached.agotados), synced: false,
     comandas: cached.comandas || [],
-    stock: cached.almacen || [], stockPend: 0, sq: '', scat: '',   // almacén: lista compartida, peticiones en vuelo, búsqueda
+    stock: cached.almacen || [], stockPend: 0, sq: '', scat: '', szero: false,   // almacén: lista compartida, peticiones en vuelo, búsqueda
     sf: { name: '', qty: '0', unit: '', cat: '', newCat: '', err: '' }, sedit: { id: '', name: '', unit: '', val: '', cat: '', newCat: '', arm: false, err: '' },
     queue: LS.get('cm_queue', []),
     carts: LS.get('cm_carts', {}),
@@ -283,11 +283,15 @@
     var q = norm(S.sq), cats = stockCats(), haySin = S.stock.some(function (p) { return !p.categoria; });
     if (S.scat && S.scat !== SIN_CAT && !cats.some(function (c) { return c === S.scat; })) S.scat = '';
     if (S.scat === SIN_CAT && !haySin) S.scat = '';
+    var ceros = S.stock.filter(function (p) { return p.cantidad === 0; }).length;
+    if (S.szero && !ceros) S.szero = false;
     var rows = S.stock.filter(function (p) {
+      if (S.szero && p.cantidad !== 0) return false;
       if (q) return norm(p.nombre).indexOf(q) > -1 || norm(p.categoria).indexOf(q) > -1;   // al buscar se mira en todas las categorías
+      if (S.szero) return true;   // «Sin stock» enseña todas las categorías
       return !S.scat || (S.scat === SIN_CAT ? !p.categoria : p.categoria === S.scat);
     }).sort(function (a, b) { return (a.categoria || '~').localeCompare(b.categoria || '~', 'es') || a.nombre.localeCompare(b.nombre, 'es'); });
-    var html = '', last = null, grouped = !S.scat || q;
+    var html = '', last = null, grouped = !S.scat || q || S.szero;
     rows.forEach(function (p) {
       if (grouped && cats.length && p.categoria !== last) { html += '<h2 class="acat">' + esc(p.categoria || 'Sin categoría') + '</h2>'; last = p.categoria; }
       html += '<div class="arow"><button class="an anb" data-act="stockedit" data-id="' + esc(p.id) + '" aria-label="Editar o borrar ' + esc(p.nombre) + '">' + esc(p.nombre) + '<span class="ac">' + esc(p.unidad) + ' · Editar ✎</span></button>' +
@@ -295,13 +299,14 @@
         '<button class="stn" data-act="stockedit" data-id="' + esc(p.id) + '" aria-label="' + esc(p.nombre) + ': ' + p.cantidad + ' ' + esc(p.unidad) + ', tocar para editar">' + p.cantidad + '</button>' +
         '<button class="qb" data-act="stk" data-id="' + esc(p.id) + '" data-d="1" aria-label="Sumar uno a ' + esc(p.nombre) + '">+</button></div></div>';
     });
-    var chips = (cats.length && !q) ? '<div class="chips" role="group" aria-label="Categorías">' +
+    var chips = (cats.length && !q && !S.szero) ? '<div class="chips" role="group" aria-label="Categorías">' +
       [''].concat(cats).concat(haySin ? [SIN_CAT] : []).map(function (c) {
         return '<button class="chip" data-act="scat" data-v="' + esc(c) + '" aria-pressed="' + (c === S.scat) + '">' + esc(c === '' ? 'Todas' : c === SIN_CAT ? 'Sin categoría' : c) + '</button>';
       }).join('') + '</div>' : '';
     return '<h1 class="title">Almacén</h1><p class="sub">' + (S.stock.length ? S.stock.length + (S.stock.length === 1 ? ' producto' : ' productos') + ' · lo ven todos los móviles' : 'Aún no hay nada. Añade el primer producto.') + '</p>' +
       '<button class="btn" data-act="stockadd" style="margin-bottom:10px">＋ Añadir producto</button>' +
       (S.stock.length ? '<input class="field search" id="ssearch" type="search" placeholder="Buscar producto…" value="' + esc(S.sq) + '" aria-label="Buscar en el almacén" style="min-height:48px;font-size:17px">' : '') +
+      (ceros || S.szero ? '<label class="toggle-only"><input type="checkbox" id="szero"' + (S.szero ? ' checked' : '') + '> Solo sin stock (' + ceros + ')</label>' : '') +
       chips + (html || (S.stock.length ? '<p class="sub">Sin resultados.</p>' : '')) +
       (S.stock.length ? '<p class="hint">Toca el nombre o el número para corregir el producto, cambiar la categoría o borrarlo.</p>' : '');
   }
@@ -768,6 +773,7 @@
     else if (t.id === 'e-unit') S.sedit.unit = t.value;
   });
   document.addEventListener('change', function (e) {
+    if (e.target.id === 'szero') { S.szero = e.target.checked; render(); return; }
     if (e.target.id === 's-cat') { S.sf.cat = e.target.value; renderSheet(); return; }
     if (e.target.id === 'e-cat') { S.sedit.cat = e.target.value; renderSheet(); return; }
     if (e.target.id !== 'a-cat') return;

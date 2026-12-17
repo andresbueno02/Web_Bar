@@ -200,6 +200,7 @@ function doGet(e) {
  *   disponibilidad -> escribe Disponible (vacio = disponible, "no" = agotado) en la carta
  *   producto       -> añade un producto nuevo a la carta (nombre, precio, categoria, con refresco)
  *   stock_alta     -> añade un producto al almacen (nombre, cantidad, unidad, categoria opcional)
+ *   stock_editar   -> corrige el nombre y la unidad de un producto del almacen
  *   stock_categoria-> cambia la categoria de un producto del almacen (vacia = sin categoria)
  *   stock_ajuste   -> suma o resta (delta, p.ej. -1) a la cantidad de un producto del almacen; nunca baja de 0
  *   stock_fijar    -> pone una cantidad exacta
@@ -243,6 +244,7 @@ function handleStaff_(p) {
       case 'producto': return crearProducto_(p);
       case 'stock_alta': return stockAlta_(p);
       case 'stock_ajuste': return stockAjuste_(p.id, p.delta);
+      case 'stock_editar': return stockEditar_(p.id, p.nombre, p.unidad);
       case 'stock_categoria': return stockCategoria_(p.id, p.categoria);
       case 'stock_fijar': return stockFijar_(p.id, p.cantidad);
       case 'stock_borrar': return stockBorrar_(p.id);
@@ -364,6 +366,24 @@ function categoriaStock_(actuales, categoria) {
   const k = normTexto_(categoria);
   for (let i = 0; i < actuales.length; i++) if (actuales[i].categoria && normTexto_(actuales[i].categoria) === k) return actuales[i].categoria;
   return categoria;
+}
+
+function stockEditar_(id, nombre, unidad) {
+  id = idStock_(id);
+  nombre = limpiarTexto_(nombre, 60);
+  unidad = limpiarTexto_(unidad, 20);
+  if (!nombre) throw new Error('Falta el nombre.');
+  if (!unidad) throw new Error('Falta la unidad.');
+  if (/^[=+\-@]/.test(nombre) || /^[=+\-@]/.test(unidad)) throw new Error('El nombre y la unidad no pueden empezar por = + - @.');
+  return conCerrojo_(function () {
+    const hoja = almacenSheet_();
+    const fila = filaStock_(hoja, id);
+    if (leerAlmacen_().some(function (x) { return x.id !== id && normTexto_(x.nombre) === normTexto_(nombre); })) throw new Error('Ya existe "' + nombre + '" en el almacen.');
+    hoja.getRange(fila, 2).setValue(nombre);
+    hoja.getRange(fila, 4).setValue(unidad);
+    SpreadsheetApp.flush();
+    return { ok: true, almacen: leerAlmacen_() };
+  });
 }
 
 function stockCategoria_(id, categoria) {

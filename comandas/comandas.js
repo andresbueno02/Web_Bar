@@ -27,7 +27,7 @@
     agotados: new Set(cached.agotados), synced: false,
     comandas: cached.comandas || [],
     stock: cached.almacen || [], stockPend: 0, sq: '', scat: '',   // almacén: lista compartida, peticiones en vuelo, búsqueda
-    sf: { name: '', qty: '0', unit: '', cat: '', newCat: '', err: '' }, sedit: { id: '', val: '', cat: '', newCat: '', arm: false, err: '' },
+    sf: { name: '', qty: '0', unit: '', cat: '', newCat: '', err: '' }, sedit: { id: '', name: '', unit: '', val: '', cat: '', newCat: '', arm: false, err: '' },
     queue: LS.get('cm_queue', []),
     carts: LS.get('cm_carts', {}),
     online: true, lastSync: 0,
@@ -290,7 +290,7 @@
     var html = '', last = null, grouped = !S.scat || q;
     rows.forEach(function (p) {
       if (grouped && cats.length && p.categoria !== last) { html += '<h2 class="acat">' + esc(p.categoria || 'Sin categoría') + '</h2>'; last = p.categoria; }
-      html += '<div class="arow"><span class="an">' + esc(p.nombre) + '<span class="ac">' + esc(p.unidad) + '</span></span>' +
+      html += '<div class="arow"><button class="an anb" data-act="stockedit" data-id="' + esc(p.id) + '" aria-label="Editar o borrar ' + esc(p.nombre) + '">' + esc(p.nombre) + '<span class="ac">' + esc(p.unidad) + ' · Editar ✎</span></button>' +
         '<div class="q"><button class="qb" data-act="stk" data-id="' + esc(p.id) + '" data-d="-1"' + (p.cantidad <= 0 ? ' disabled' : '') + ' aria-label="Restar uno a ' + esc(p.nombre) + '">−</button>' +
         '<button class="stn" data-act="stockedit" data-id="' + esc(p.id) + '" aria-label="' + esc(p.nombre) + ': ' + p.cantidad + ' ' + esc(p.unidad) + ', tocar para editar">' + p.cantidad + '</button>' +
         '<button class="qb" data-act="stk" data-id="' + esc(p.id) + '" data-d="1" aria-label="Sumar uno a ' + esc(p.nombre) + '">+</button></div></div>';
@@ -303,7 +303,7 @@
       '<button class="btn" data-act="stockadd" style="margin-bottom:10px">＋ Añadir producto</button>' +
       (S.stock.length ? '<input class="field search" id="ssearch" type="search" placeholder="Buscar producto…" value="' + esc(S.sq) + '" aria-label="Buscar en el almacén" style="min-height:48px;font-size:17px">' : '') +
       chips + (html || (S.stock.length ? '<p class="sub">Sin resultados.</p>' : '')) +
-      (S.stock.length ? '<p class="hint">Toca el número para escribir una cantidad exacta, cambiar la categoría o borrar el producto.</p>' : '');
+      (S.stock.length ? '<p class="hint">Toca el nombre o el número para corregir el producto, cambiar la categoría o borrarlo.</p>' : '');
   }
   function catSelect(id, val, nuevaVal, inputId) {
     return '<select id="' + id + '" class="selectf"><option value="">Sin categoría</option>' +
@@ -325,11 +325,13 @@
   function stockEditSheet() {
     var e = S.sedit, p = findStock(e.id);
     if (!p) return '<div class="sh-h"><h2>Almacén</h2><button class="ibtn" data-act="close" aria-label="Cerrar">×</button></div><p class="sub">Este producto ya no existe.</p>';
-    return '<div class="sh-h"><h2>' + esc(p.nombre) + '</h2><button class="ibtn" data-act="close" aria-label="Cerrar">×</button></div>' +
-      '<div class="aform"><label for="s-val">Cantidad (' + esc(p.unidad) + ')</label><input id="s-val" class="field" type="text" inputmode="numeric" autocomplete="off" value="' + esc(e.val) + '">' +
+    return '<div class="sh-h"><h2>Editar producto</h2><button class="ibtn" data-act="close" aria-label="Cerrar">×</button></div>' +
+      '<div class="aform"><label for="e-name">Nombre</label><input id="e-name" class="field" type="text" maxlength="60" autocomplete="off" value="' + esc(e.name) + '">' +
+      '<label for="s-val">Cantidad</label><input id="s-val" class="field" type="text" inputmode="numeric" autocomplete="off" value="' + esc(e.val) + '">' +
+      '<label for="e-unit">Unidad</label><input id="e-unit" class="field" type="text" maxlength="20" autocomplete="off" value="' + esc(e.unit) + '">' +
       '<label for="e-cat">Categoría</label>' + catSelect('e-cat', e.cat, e.newCat, 'e-newcat') +
       '<p class="err" role="alert">' + esc(e.err) + '</p><button class="btn" data-act="stockfix">Guardar</button>' +
-      '<button class="btn ghost" data-act="stockdel" style="margin-top:8px">' + (e.arm ? 'Pulsa otra vez para borrar' : 'Borrar producto') + '</button></div>';
+      '<button class="btn ghost" data-act="stockdel" style="margin-top:8px">' + (e.arm ? 'Pulsa otra vez para quitarlo del almacén' : 'Quitar del almacén') + '</button></div>';
   }
   /* ---------- añadir producto ---------- */
   var CON_REFRESCO_POR_DEFECTO = ['ron', 'whisky', 'ginebra', 'vodka'];
@@ -648,26 +650,35 @@
         renderSheet();
       }).then(function () { delete S.busy.stockadd; if (S.sheet === 'stockadd') renderSheet(); });
     },
-    stockedit: function (d) { var p = findStock(d.id); if (!p) return; S.sedit = { id: p.id, val: String(p.cantidad), cat: p.categoria || '', newCat: '', arm: false, err: '' }; openSheet('stockedit'); },
+    stockedit: function (d) { var p = findStock(d.id); if (!p) return; S.sedit = { id: p.id, name: p.nombre, unit: p.unidad, val: String(p.cantidad), cat: p.categoria || '', newCat: '', arm: false, err: '' }; openSheet('stockedit'); },
     stockfix: function () {
       var e = S.sedit, p = findStock(e.id), v = e.val.trim();
       if (!p) { closeSheet(); return; }
       var cat = (e.cat === '__nueva' ? e.newCat : e.cat).replace(/\s+/g, ' ').trim();
-      if (!/^\d{1,5}$/.test(v)) { e.err = 'Escribe un número entero (0 o más).'; renderSheet(); return; }
-      if (e.cat === '__nueva' && !cat) { e.err = 'Escribe el nombre de la categoría.'; renderSheet(); return; }
-      if (/^[=+\-@]/.test(cat)) { e.err = 'La categoría no puede empezar por = + - @.'; renderSheet(); return; }
+      var name = e.name.replace(/\s+/g, ' ').trim(), unit = e.unit.replace(/\s+/g, ' ').trim();
+      e.arm = false;
+      if (!name) e.err = 'Escribe el nombre.';
+      else if (!unit) e.err = 'Escribe la unidad.';
+      else if (!/^\d{1,5}$/.test(v)) e.err = 'Escribe un número entero (0 o más).';
+      else if (e.cat === '__nueva' && !cat) e.err = 'Escribe el nombre de la categoría.';
+      else if (/^[=+\-@]/.test(name) || /^[=+\-@]/.test(unit) || /^[=+\-@]/.test(cat)) e.err = 'No puede empezar por = + - @.';
+      else if (S.stock.some(function (x) { return x.id !== p.id && norm(x.nombre) === norm(name); })) e.err = 'Ya existe «' + name + '» en el almacén.';
+      else e.err = '';
+      if (e.err) { renderSheet(); return; }
       var canon = S.stock.filter(function (x) { return cat && norm(x.categoria) === norm(cat); })[0];
       if (canon) cat = canon.categoria;
-      var qtyChanged = +v !== p.cantidad, catChanged = cat !== (p.categoria || '');
-      if (!qtyChanged && !catChanged) { closeSheet(); return; }
-      var prevQ = p.cantidad, prevC = p.categoria || '';
-      p.cantidad = +v; p.categoria = cat; S.stockPend++; S.sheet = null; renderSheet(); render();
-      var ps = Promise.resolve();
-      if (qtyChanged) ps = ps.then(function () { return api('stock_fijar', { id: p.id, cantidad: +v }); });
-      if (catChanged) ps = ps.then(function () { return api('stock_categoria', { id: p.id, categoria: cat }); });
-      ps.then(function (j) {
-        S.stockPend--; if (!S.stockPend && j && j.almacen) S.stock = j.almacen; toast(p.nombre + ': ' + v + ' ' + p.unidad);
-      }).catch(function (er) { S.stockPend--; p.cantidad = prevQ; p.categoria = prevC; stockErr(er); }).then(function () { render(); });
+      var qtyChanged = +v !== p.cantidad, catChanged = cat !== (p.categoria || ''), txtChanged = name !== p.nombre || unit !== p.unidad;
+      if (!qtyChanged && !catChanged && !txtChanged) { closeSheet(); return; }
+      var prev = { c: p.cantidad, k: p.categoria || '', n: p.nombre, u: p.unidad };
+      p.cantidad = +v; p.categoria = cat; p.nombre = name; p.unidad = unit; S.stockPend++; S.sheet = null; renderSheet(); render();
+      var ps = Promise.resolve(), last;
+      var step = function (a, d) { ps = ps.then(function () { return api(a, d); }).then(function (j) { last = j; }); };
+      if (qtyChanged) step('stock_fijar', { id: p.id, cantidad: +v });
+      if (catChanged) step('stock_categoria', { id: p.id, categoria: cat });
+      if (txtChanged) step('stock_editar', { id: p.id, nombre: name, unidad: unit });
+      ps.then(function () {
+        S.stockPend--; if (!S.stockPend && last && last.almacen) S.stock = last.almacen; toast('Guardado: ' + name);
+      }).catch(function (er) { S.stockPend--; p.cantidad = prev.c; p.categoria = prev.k; p.nombre = prev.n; p.unidad = prev.u; stockErr(er); }).then(function () { render(); });
     },
     stockdel: function () {
       var e = S.sedit, p = findStock(e.id);
@@ -753,6 +764,8 @@
     else if (t.id === 's-val') S.sedit.val = t.value;
     else if (t.id === 's-newcat') S.sf.newCat = t.value;
     else if (t.id === 'e-newcat') S.sedit.newCat = t.value;
+    else if (t.id === 'e-name') S.sedit.name = t.value;
+    else if (t.id === 'e-unit') S.sedit.unit = t.value;
   });
   document.addEventListener('change', function (e) {
     if (e.target.id === 's-cat') { S.sf.cat = e.target.value; renderSheet(); return; }

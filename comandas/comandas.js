@@ -26,8 +26,8 @@
     menu: [], cats: [], menuError: '',
     agotados: new Set(cached.agotados), synced: false,
     comandas: cached.comandas || [],
-    stock: cached.almacen || [], stockPend: 0, sq: '',   // almacén: lista compartida, peticiones en vuelo, búsqueda
-    sf: { name: '', qty: '0', unit: '', err: '' }, sedit: { id: '', val: '', arm: false, err: '' },
+    stock: cached.almacen || [], stockPend: 0, sq: '', scat: '',   // almacén: lista compartida, peticiones en vuelo, búsqueda
+    sf: { name: '', qty: '0', unit: '', cat: '', newCat: '', err: '' }, sedit: { id: '', val: '', cat: '', newCat: '', arm: false, err: '' },
     queue: LS.get('cm_queue', []),
     carts: LS.get('cm_carts', {}),
     online: true, lastSync: 0,
@@ -273,21 +273,43 @@
   }
   /* ---------- almacén ---------- */
   var findStock = function (id) { return S.stock.filter(function (p) { return p.id === id; })[0]; };
+  function stockCats() {
+    var vistas = {}, out = [];
+    S.stock.forEach(function (p) { var k = norm(p.categoria); if (p.categoria && !vistas[k]) { vistas[k] = 1; out.push(p.categoria); } });
+    return out.sort(function (a, b) { return a.localeCompare(b, 'es'); });
+  }
+  var SIN_CAT = '__sin';
   function almacenHtml() {
-    var q = norm(S.sq);
-    var rows = S.stock.filter(function (p) { return !q || norm(p.nombre).indexOf(q) > -1; })
-      .sort(function (a, b) { return a.nombre.localeCompare(b.nombre, 'es'); });
-    var html = rows.map(function (p) {
-      return '<div class="arow"><span class="an">' + esc(p.nombre) + '<span class="ac">' + esc(p.unidad) + '</span></span>' +
+    var q = norm(S.sq), cats = stockCats(), haySin = S.stock.some(function (p) { return !p.categoria; });
+    if (S.scat && S.scat !== SIN_CAT && !cats.some(function (c) { return c === S.scat; })) S.scat = '';
+    if (S.scat === SIN_CAT && !haySin) S.scat = '';
+    var rows = S.stock.filter(function (p) {
+      if (q) return norm(p.nombre).indexOf(q) > -1 || norm(p.categoria).indexOf(q) > -1;   // al buscar se mira en todas las categorías
+      return !S.scat || (S.scat === SIN_CAT ? !p.categoria : p.categoria === S.scat);
+    }).sort(function (a, b) { return (a.categoria || '~').localeCompare(b.categoria || '~', 'es') || a.nombre.localeCompare(b.nombre, 'es'); });
+    var html = '', last = null, grouped = !S.scat || q;
+    rows.forEach(function (p) {
+      if (grouped && cats.length && p.categoria !== last) { html += '<h2 class="acat">' + esc(p.categoria || 'Sin categoría') + '</h2>'; last = p.categoria; }
+      html += '<div class="arow"><span class="an">' + esc(p.nombre) + '<span class="ac">' + esc(p.unidad) + '</span></span>' +
         '<div class="q"><button class="qb" data-act="stk" data-id="' + esc(p.id) + '" data-d="-1"' + (p.cantidad <= 0 ? ' disabled' : '') + ' aria-label="Restar uno a ' + esc(p.nombre) + '">−</button>' +
         '<button class="stn" data-act="stockedit" data-id="' + esc(p.id) + '" aria-label="' + esc(p.nombre) + ': ' + p.cantidad + ' ' + esc(p.unidad) + ', tocar para editar">' + p.cantidad + '</button>' +
         '<button class="qb" data-act="stk" data-id="' + esc(p.id) + '" data-d="1" aria-label="Sumar uno a ' + esc(p.nombre) + '">+</button></div></div>';
-    }).join('');
+    });
+    var chips = (cats.length && !q) ? '<div class="chips" role="group" aria-label="Categorías">' +
+      [''].concat(cats).concat(haySin ? [SIN_CAT] : []).map(function (c) {
+        return '<button class="chip" data-act="scat" data-v="' + esc(c) + '" aria-pressed="' + (c === S.scat) + '">' + esc(c === '' ? 'Todas' : c === SIN_CAT ? 'Sin categoría' : c) + '</button>';
+      }).join('') + '</div>' : '';
     return '<h1 class="title">Almacén</h1><p class="sub">' + (S.stock.length ? S.stock.length + (S.stock.length === 1 ? ' producto' : ' productos') + ' · lo ven todos los móviles' : 'Aún no hay nada. Añade el primer producto.') + '</p>' +
       '<button class="btn" data-act="stockadd" style="margin-bottom:10px">＋ Añadir producto</button>' +
-      (S.stock.length > 6 ? '<input class="field search" id="ssearch" type="search" placeholder="Buscar producto…" value="' + esc(S.sq) + '" aria-label="Buscar en el almacén" style="min-height:48px;font-size:17px">' : '') +
-      (html || (S.stock.length ? '<p class="sub">Sin resultados.</p>' : '')) +
-      (S.stock.length ? '<p class="hint">Toca el número para escribir una cantidad exacta o borrar el producto.</p>' : '');
+      (S.stock.length ? '<input class="field search" id="ssearch" type="search" placeholder="Buscar producto…" value="' + esc(S.sq) + '" aria-label="Buscar en el almacén" style="min-height:48px;font-size:17px">' : '') +
+      chips + (html || (S.stock.length ? '<p class="sub">Sin resultados.</p>' : '')) +
+      (S.stock.length ? '<p class="hint">Toca el número para escribir una cantidad exacta, cambiar la categoría o borrar el producto.</p>' : '');
+  }
+  function catSelect(id, val, nuevaVal, inputId) {
+    return '<select id="' + id + '" class="selectf"><option value="">Sin categoría</option>' +
+      stockCats().map(function (c) { return '<option value="' + esc(c) + '"' + (val === c ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') +
+      '<option value="__nueva"' + (val === '__nueva' ? ' selected' : '') + '>＋ Nueva categoría…</option></select>' +
+      (val === '__nueva' ? '<input id="' + inputId + '" class="field" type="text" maxlength="30" autocomplete="off" placeholder="Nombre de la categoría" value="' + esc(nuevaVal) + '" style="margin-top:8px">' : '');
   }
   var UNIDADES = ['Cajas', 'Unidades'];
   function stockAddSheet() {
@@ -295,6 +317,7 @@
     return '<div class="sh-h"><h2>Nuevo en el almacén</h2><button class="ibtn" data-act="close" aria-label="Cerrar">×</button></div><div class="aform">' +
       '<label for="s-name">Nombre</label><input id="s-name" class="field" type="text" maxlength="60" autocomplete="off" value="' + esc(f.name) + '">' +
       '<label for="s-qty">Cantidad inicial</label><input id="s-qty" class="field" type="text" inputmode="numeric" autocomplete="off" value="' + esc(f.qty) + '">' +
+      '<label for="s-cat">Categoría</label>' + catSelect('s-cat', f.cat, f.newCat, 's-newcat') +
       '<label for="s-unit">Unidad</label><div class="opts" style="margin-bottom:8px">' + UNIDADES.map(function (u) { return chipL('sunit', u, u, norm(f.unit) === norm(u)); }).join('') + '</div>' +
       '<input id="s-unit" class="field" type="text" maxlength="20" autocomplete="off" placeholder="o escribe otra (botellas, kg…)" value="' + esc(f.unit) + '">' +
       '<p class="err" role="alert">' + esc(f.err) + '</p><button class="btn" data-act="stockaddgo"' + (S.busy.stockadd ? ' disabled' : '') + '>' + (S.busy.stockadd ? 'Añadiendo…' : 'Añadir al almacén') + '</button></div>';
@@ -304,7 +327,8 @@
     if (!p) return '<div class="sh-h"><h2>Almacén</h2><button class="ibtn" data-act="close" aria-label="Cerrar">×</button></div><p class="sub">Este producto ya no existe.</p>';
     return '<div class="sh-h"><h2>' + esc(p.nombre) + '</h2><button class="ibtn" data-act="close" aria-label="Cerrar">×</button></div>' +
       '<div class="aform"><label for="s-val">Cantidad (' + esc(p.unidad) + ')</label><input id="s-val" class="field" type="text" inputmode="numeric" autocomplete="off" value="' + esc(e.val) + '">' +
-      '<p class="err" role="alert">' + esc(e.err) + '</p><button class="btn" data-act="stockfix">Guardar cantidad</button>' +
+      '<label for="e-cat">Categoría</label>' + catSelect('e-cat', e.cat, e.newCat, 'e-newcat') +
+      '<p class="err" role="alert">' + esc(e.err) + '</p><button class="btn" data-act="stockfix">Guardar</button>' +
       '<button class="btn ghost" data-act="stockdel" style="margin-top:8px">' + (e.arm ? 'Pulsa otra vez para borrar' : 'Borrar producto') + '</button></div>';
   }
   /* ---------- añadir producto ---------- */
@@ -602,19 +626,21 @@
     setwho: function (d) { S.session.who = d.v; LS.set('cm_session', S.session); LS.set('cm_who', d.v); renderSheet(); render(); },
     logout: function () { logout(''); },
     stk: function (d) { var p = findStock(d.id); if (p) stockDelta(p, +d.d); },
-    stockadd: function () { S.sf = { name: '', qty: '0', unit: '', err: '' }; openSheet('stockadd'); },
+    scat: function (d) { S.scat = d.v; render(); },
+    stockadd: function () { S.sf = { name: '', qty: '0', unit: '', cat: S.scat && S.scat !== SIN_CAT ? S.scat : '', newCat: '', err: '' }; openSheet('stockadd'); },
     stockaddgo: function () {
-      var f = S.sf, name = f.name.replace(/\s+/g, ' ').trim(), unit = f.unit.replace(/\s+/g, ' ').trim(), qty = f.qty.trim() === '' ? '0' : f.qty.trim();
+      var f = S.sf, cat = (f.cat === '__nueva' ? f.newCat : f.cat).replace(/\s+/g, ' ').trim(), name = f.name.replace(/\s+/g, ' ').trim(), unit = f.unit.replace(/\s+/g, ' ').trim(), qty = f.qty.trim() === '' ? '0' : f.qty.trim();
       f.err = '';
       if (S.busy.stockadd) return;
       if (!name) f.err = 'Escribe el nombre.';
       else if (!unit) f.err = 'Elige o escribe la unidad.';
       else if (!/^\d{1,5}$/.test(qty)) f.err = 'La cantidad ha de ser un número entero.';
-      else if (/^[=+\-@]/.test(name) || /^[=+\-@]/.test(unit)) f.err = 'No puede empezar por = + - @.';
+      else if (f.cat === '__nueva' && !cat) f.err = 'Escribe el nombre de la categoría.';
+      else if (/^[=+\-@]/.test(name) || /^[=+\-@]/.test(unit) || /^[=+\-@]/.test(cat)) f.err = 'No puede empezar por = + - @.';
       else if (S.stock.some(function (p) { return norm(p.nombre) === norm(name); })) f.err = 'Ya existe «' + name + '» en el almacén.';
       if (f.err) { renderSheet(); return; }
       S.busy.stockadd = true; renderSheet();
-      api('stock_alta', { nombre: name, cantidad: +qty, unidad: unit }).then(function (j) {
+      api('stock_alta', { nombre: name, cantidad: +qty, unidad: unit, categoria: cat }).then(function (j) {
         S.stock = j.almacen || S.stock; S.sheet = null; renderSheet(); render(); toast('Añadido: ' + name);
       }).catch(function (e) {
         if (e.kind === 'auth') { logout(e.message); return; }
@@ -622,15 +648,26 @@
         renderSheet();
       }).then(function () { delete S.busy.stockadd; if (S.sheet === 'stockadd') renderSheet(); });
     },
-    stockedit: function (d) { var p = findStock(d.id); if (!p) return; S.sedit = { id: p.id, val: String(p.cantidad), arm: false, err: '' }; openSheet('stockedit'); },
+    stockedit: function (d) { var p = findStock(d.id); if (!p) return; S.sedit = { id: p.id, val: String(p.cantidad), cat: p.categoria || '', newCat: '', arm: false, err: '' }; openSheet('stockedit'); },
     stockfix: function () {
       var e = S.sedit, p = findStock(e.id), v = e.val.trim();
       if (!p) { closeSheet(); return; }
+      var cat = (e.cat === '__nueva' ? e.newCat : e.cat).replace(/\s+/g, ' ').trim();
       if (!/^\d{1,5}$/.test(v)) { e.err = 'Escribe un número entero (0 o más).'; renderSheet(); return; }
-      var prev = p.cantidad; p.cantidad = +v; S.stockPend++; S.sheet = null; renderSheet(); render();
-      api('stock_fijar', { id: p.id, cantidad: +v }).then(function (j) {
-        S.stockPend--; if (!S.stockPend && j.almacen) S.stock = j.almacen; toast(p.nombre + ': ' + v + ' ' + p.unidad);
-      }).catch(function (er) { S.stockPend--; p.cantidad = prev; stockErr(er); }).then(function () { render(); });
+      if (e.cat === '__nueva' && !cat) { e.err = 'Escribe el nombre de la categoría.'; renderSheet(); return; }
+      if (/^[=+\-@]/.test(cat)) { e.err = 'La categoría no puede empezar por = + - @.'; renderSheet(); return; }
+      var canon = S.stock.filter(function (x) { return cat && norm(x.categoria) === norm(cat); })[0];
+      if (canon) cat = canon.categoria;
+      var qtyChanged = +v !== p.cantidad, catChanged = cat !== (p.categoria || '');
+      if (!qtyChanged && !catChanged) { closeSheet(); return; }
+      var prevQ = p.cantidad, prevC = p.categoria || '';
+      p.cantidad = +v; p.categoria = cat; S.stockPend++; S.sheet = null; renderSheet(); render();
+      var ps = Promise.resolve();
+      if (qtyChanged) ps = ps.then(function () { return api('stock_fijar', { id: p.id, cantidad: +v }); });
+      if (catChanged) ps = ps.then(function () { return api('stock_categoria', { id: p.id, categoria: cat }); });
+      ps.then(function (j) {
+        S.stockPend--; if (!S.stockPend && j && j.almacen) S.stock = j.almacen; toast(p.nombre + ': ' + v + ' ' + p.unidad);
+      }).catch(function (er) { S.stockPend--; p.cantidad = prevQ; p.categoria = prevC; stockErr(er); }).then(function () { render(); });
     },
     stockdel: function () {
       var e = S.sedit, p = findStock(e.id);
@@ -714,8 +751,12 @@
     else if (t.id === 's-qty') S.sf.qty = t.value;
     else if (t.id === 's-unit') { S.sf.unit = t.value; document.querySelectorAll('[data-g="sunit"]').forEach(function (b) { b.setAttribute('aria-pressed', norm(b.dataset.v) === norm(t.value)); }); }
     else if (t.id === 's-val') S.sedit.val = t.value;
+    else if (t.id === 's-newcat') S.sf.newCat = t.value;
+    else if (t.id === 'e-newcat') S.sedit.newCat = t.value;
   });
   document.addEventListener('change', function (e) {
+    if (e.target.id === 's-cat') { S.sf.cat = e.target.value; renderSheet(); return; }
+    if (e.target.id === 'e-cat') { S.sedit.cat = e.target.value; renderSheet(); return; }
     if (e.target.id !== 'a-cat') return;
     S.add.cat = e.target.value; S.add.err = '';
     S.add.ref = CON_REFRESCO_POR_DEFECTO.indexOf(norm(S.add.cat)) > -1;   // copas: con refresco por defecto

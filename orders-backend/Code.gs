@@ -199,7 +199,8 @@ function doGet(e) {
  *   liberar        -> cierra las comandas de una mesa
  *   disponibilidad -> escribe Disponible (vacio = disponible, "no" = agotado) en la carta
  *   producto       -> añade un producto nuevo a la carta (nombre, precio, categoria, con refresco)
- *   stock_alta     -> añade un producto al almacen (nombre, cantidad, unidad)
+ *   stock_alta     -> añade un producto al almacen (nombre, cantidad, unidad, categoria opcional)
+ *   stock_categoria-> cambia la categoria de un producto del almacen (vacia = sin categoria)
  *   stock_ajuste   -> suma o resta (delta, p.ej. -1) a la cantidad de un producto del almacen; nunca baja de 0
  *   stock_fijar    -> pone una cantidad exacta
  *   stock_borrar   -> elimina un producto del almacen
@@ -210,7 +211,7 @@ const CARTA_GID = 1419609544;
 const COMANDAS_TAB = 'Comandas';
 const COMANDAS_HEADERS = ['id', 'ts', 'mesa', 'camarero', 'items', 'estado', 'servidoPor', 'servidoTs', 'tgMessageId'];
 const ALMACEN_TAB = 'Almacen';
-const ALMACEN_HEADERS = ['id', 'nombre', 'cantidad', 'unidad'];
+const ALMACEN_HEADERS = ['id', 'nombre', 'cantidad', 'unidad', 'categoria'];
 const STOCK_MAX_CANTIDAD = 99999;
 const STOCK_MAX_PRODUCTOS = 300;
 const COMANDA_MAX_EDAD_MS = 18 * 60 * 60 * 1000;
@@ -242,6 +243,7 @@ function handleStaff_(p) {
       case 'producto': return crearProducto_(p);
       case 'stock_alta': return stockAlta_(p);
       case 'stock_ajuste': return stockAjuste_(p.id, p.delta);
+      case 'stock_categoria': return stockCategoria_(p.id, p.categoria);
       case 'stock_fijar': return stockFijar_(p.id, p.cantidad);
       case 'stock_borrar': return stockBorrar_(p.id);
       default: throw new Error('Accion desconocida.');
@@ -301,6 +303,8 @@ function almacenSheet_() {
     hoja = ss.insertSheet(ALMACEN_TAB);
     hoja.appendRow(ALMACEN_HEADERS);
     hoja.setFrozenRows(1);
+  } else if (String(hoja.getRange(1, 5).getValue()) !== 'categoria') {
+    hoja.getRange(1, 5).setValue('categoria');   // hoja creada antes de existir las categorias
   }
   return hoja;
 }
@@ -311,7 +315,7 @@ function leerAlmacen_() {
   if (ultima < 2) return [];
   return hoja.getRange(2, 1, ultima - 1, ALMACEN_HEADERS.length).getValues()
     .filter(function (f) { return String(f[0]) !== ''; })
-    .map(function (f) { return { id: String(f[0]), nombre: String(f[1]), cantidad: Number(f[2]) || 0, unidad: String(f[3]) }; });
+    .map(function (f) { return { id: String(f[0]), nombre: String(f[1]), cantidad: Number(f[2]) || 0, unidad: String(f[3]), categoria: String(f[4] || '') }; });
 }
 
 function cantidadStock_(valor) {
@@ -339,14 +343,37 @@ function stockAlta_(p) {
   if (!nombre) throw new Error('Falta el nombre.');
   if (!unidad) throw new Error('Falta la unidad (cajas, unidades...).');
   if (/^[=+\-@]/.test(nombre) || /^[=+\-@]/.test(unidad)) throw new Error('El nombre y la unidad no pueden empezar por = + - @.');
+  let categoria = limpiarTexto_(p.categoria, 30);
+  if (/^[=+\-@]/.test(categoria)) throw new Error('La categoria no puede empezar por = + - @.');
   const cantidad = cantidadStock_(p.cantidad === '' || p.cantidad === undefined ? 0 : p.cantidad);
   return conCerrojo_(function () {
     const hoja = almacenSheet_();
     const actuales = leerAlmacen_();
+    categoria = categoriaStock_(actuales, categoria);
     if (actuales.length >= STOCK_MAX_PRODUCTOS) throw new Error('Demasiados productos en el almacen.');
     if (actuales.some(function (x) { return normTexto_(x.nombre) === normTexto_(nombre); })) throw new Error('Ya existe "' + nombre + '" en el almacen.');
     const id = 's' + Utilities.getUuid().replace(/-/g, '').slice(0, 8);
-    hoja.appendRow([id, nombre, cantidad, unidad]);
+    hoja.appendRow([id, nombre, cantidad, unidad, categoria]);
+    SpreadsheetApp.flush();
+    return { ok: true, almacen: leerAlmacen_() };
+  });
+}
+
+// Si la categoria ya existe (sin tildes ni mayusculas) se usa su nombre exacto: nunca "ron" al lado de "Ron".
+function categoriaStock_(actuales, categoria) {
+  const k = normTexto_(categoria);
+  for (let i = 0; i < actuales.length; i++) if (actuales[i].categoria && normTexto_(actuales[i].categoria) === k) return actuales[i].categoria;
+  return categoria;
+}
+
+function stockCategoria_(id, categoria) {
+  id = idStock_(id);
+  const cat = limpiarTexto_(categoria, 30);
+  if (/^[=+\-@]/.test(cat)) throw new Error('La categoria no puede empezar por = + - @.');
+  return conCerrojo_(function () {
+    const hoja = almacenSheet_();
+    const fila = filaStock_(hoja, id);
+    hoja.getRange(fila, 5).setValue(categoriaStock_(leerAlmacen_(), cat));
     SpreadsheetApp.flush();
     return { ok: true, almacen: leerAlmacen_() };
   });

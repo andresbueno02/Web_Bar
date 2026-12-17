@@ -19,13 +19,15 @@
   };
 
   /* ---------- estado ---------- */
-  var cached = LS.get('cm_state', { comandas: [], agotados: [] });
+  var cached = LS.get('cm_state', { comandas: [], agotados: [], almacen: [] });
   var S = {
     session: LS.get('cm_session', null),      // { pin, who }
     tab: 'mesas', mesa: null, cat: null, q: '',
     menu: [], cats: [], menuError: '',
     agotados: new Set(cached.agotados), synced: false,
     comandas: cached.comandas || [],
+    stock: cached.almacen || [], stockPend: 0, sq: '',   // almacén: lista compartida, peticiones en vuelo, búsqueda
+    sf: { name: '', qty: '0', unit: '', err: '' }, sedit: { id: '', val: '', arm: false, err: '' },
     queue: LS.get('cm_queue', []),
     carts: LS.get('cm_carts', {}),
     online: true, lastSync: 0,
@@ -269,6 +271,42 @@
       '<input class="field search" id="asearch" type="search" placeholder="Buscar producto…" value="' + esc(S.aq) + '" aria-label="Buscar producto" style="min-height:48px;font-size:17px">' +
       '<label class="toggle-only"><input type="checkbox" id="aonly"' + (S.aonly ? ' checked' : '') + '> Solo agotados</label>' + (html || '<p class="sub">Sin resultados.</p>');
   }
+  /* ---------- almacén ---------- */
+  var findStock = function (id) { return S.stock.filter(function (p) { return p.id === id; })[0]; };
+  function almacenHtml() {
+    var q = norm(S.sq);
+    var rows = S.stock.filter(function (p) { return !q || norm(p.nombre).indexOf(q) > -1; })
+      .sort(function (a, b) { return a.nombre.localeCompare(b.nombre, 'es'); });
+    var html = rows.map(function (p) {
+      return '<div class="arow"><span class="an">' + esc(p.nombre) + '<span class="ac">' + esc(p.unidad) + '</span></span>' +
+        '<div class="q"><button class="qb" data-act="stk" data-id="' + esc(p.id) + '" data-d="-1"' + (p.cantidad <= 0 ? ' disabled' : '') + ' aria-label="Restar uno a ' + esc(p.nombre) + '">−</button>' +
+        '<button class="stn" data-act="stockedit" data-id="' + esc(p.id) + '" aria-label="' + esc(p.nombre) + ': ' + p.cantidad + ' ' + esc(p.unidad) + ', tocar para editar">' + p.cantidad + '</button>' +
+        '<button class="qb" data-act="stk" data-id="' + esc(p.id) + '" data-d="1" aria-label="Sumar uno a ' + esc(p.nombre) + '">+</button></div></div>';
+    }).join('');
+    return '<h1 class="title">Almacén</h1><p class="sub">' + (S.stock.length ? S.stock.length + (S.stock.length === 1 ? ' producto' : ' productos') + ' · lo ven todos los móviles' : 'Aún no hay nada. Añade el primer producto.') + '</p>' +
+      '<button class="btn" data-act="stockadd" style="margin-bottom:10px">＋ Añadir producto</button>' +
+      (S.stock.length > 6 ? '<input class="field search" id="ssearch" type="search" placeholder="Buscar producto…" value="' + esc(S.sq) + '" aria-label="Buscar en el almacén" style="min-height:48px;font-size:17px">' : '') +
+      (html || (S.stock.length ? '<p class="sub">Sin resultados.</p>' : '')) +
+      (S.stock.length ? '<p class="hint">Toca el número para escribir una cantidad exacta o borrar el producto.</p>' : '');
+  }
+  var UNIDADES = ['Cajas', 'Unidades'];
+  function stockAddSheet() {
+    var f = S.sf;
+    return '<div class="sh-h"><h2>Nuevo en el almacén</h2><button class="ibtn" data-act="close" aria-label="Cerrar">×</button></div><div class="aform">' +
+      '<label for="s-name">Nombre</label><input id="s-name" class="field" type="text" maxlength="60" autocomplete="off" value="' + esc(f.name) + '">' +
+      '<label for="s-qty">Cantidad inicial</label><input id="s-qty" class="field" type="text" inputmode="numeric" autocomplete="off" value="' + esc(f.qty) + '">' +
+      '<label for="s-unit">Unidad</label><div class="opts" style="margin-bottom:8px">' + UNIDADES.map(function (u) { return chipL('sunit', u, u, norm(f.unit) === norm(u)); }).join('') + '</div>' +
+      '<input id="s-unit" class="field" type="text" maxlength="20" autocomplete="off" placeholder="o escribe otra (botellas, kg…)" value="' + esc(f.unit) + '">' +
+      '<p class="err" role="alert">' + esc(f.err) + '</p><button class="btn" data-act="stockaddgo"' + (S.busy.stockadd ? ' disabled' : '') + '>' + (S.busy.stockadd ? 'Añadiendo…' : 'Añadir al almacén') + '</button></div>';
+  }
+  function stockEditSheet() {
+    var e = S.sedit, p = findStock(e.id);
+    if (!p) return '<div class="sh-h"><h2>Almacén</h2><button class="ibtn" data-act="close" aria-label="Cerrar">×</button></div><p class="sub">Este producto ya no existe.</p>';
+    return '<div class="sh-h"><h2>' + esc(p.nombre) + '</h2><button class="ibtn" data-act="close" aria-label="Cerrar">×</button></div>' +
+      '<div class="aform"><label for="s-val">Cantidad (' + esc(p.unidad) + ')</label><input id="s-val" class="field" type="text" inputmode="numeric" autocomplete="off" value="' + esc(e.val) + '">' +
+      '<p class="err" role="alert">' + esc(e.err) + '</p><button class="btn" data-act="stockfix">Guardar cantidad</button>' +
+      '<button class="btn ghost" data-act="stockdel" style="margin-top:8px">' + (e.arm ? 'Pulsa otra vez para borrar' : 'Borrar producto') + '</button></div>';
+  }
   /* ---------- añadir producto ---------- */
   var CON_REFRESCO_POR_DEFECTO = ['ron', 'whisky', 'ginebra', 'vodka'];
   function categoriasDisponibles() {
@@ -305,18 +343,19 @@
     return (n ? '<button class="cartbar" data-act="cart"><span>' + n + (n === 1 ? ' artículo' : ' artículos') + '</span><span>Revisar y enviar ›</span></button>' : '') +
       '<nav class="tabs" aria-label="Secciones"><button data-act="tab" data-v="mesas"' + (S.tab === 'mesas' ? ' aria-current="page"' : '') + '>Mesas' + (listas ? '<span class="n">' + listas + '</span>' : '') + '</button>' +
       '<button data-act="tab" data-v="agotados"' + (S.tab === 'agotados' ? ' aria-current="page"' : '') + '>Agotados</button>' +
+      '<button data-act="tab" data-v="almacen"' + (S.tab === 'almacen' ? ' aria-current="page"' : '') + '>Almacén</button>' +
       '<button data-act="tab" data-v="anadir"' + (S.tab === 'anadir' ? ' aria-current="page"' : '') + '>Añadir</button></nav>';
   }
   function render() {
     var y = window.scrollY;
     var app = $('#app');
     if (!S.session) { app.innerHTML = loginHtml(); return; }
-    var body = S.tab === 'agotados' ? agotadosHtml() : S.tab === 'anadir' ? anadirHtml() : S.mesa == null ? mesasHtml() : mesaHtml();
+    var body = S.tab === 'agotados' ? agotadosHtml() : S.tab === 'almacen' ? almacenHtml() : S.tab === 'anadir' ? anadirHtml() : S.mesa == null ? mesasHtml() : mesaHtml();
     app.innerHTML = '<div class="shell">' + topHtml() + bannerHtml() + body + '</div><div class="dock"><div class="dock-in">' + dockHtml() + '</div></div>';
     window.scrollTo(0, y);
     lastSig = signature();
   }
-  function signature() { return JSON.stringify([S.comandas, Array.from(S.agotados), S.online, S.queue.length, S.menu.length]); }
+  function signature() { return JSON.stringify([S.comandas, Array.from(S.agotados), S.online, S.queue.length, S.menu.length, S.stock]); }
   function renderSoft() {
     var a = document.activeElement;
     if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
@@ -378,7 +417,7 @@
   function renderSheet() {
     var s = $('#sheet');
     if (!S.sheet) { s.hidden = true; return; }
-    $('#sheetbody').innerHTML = S.sheet === 'cart' ? cartSheet() : S.sheet === 'opt' ? optSheet() : S.sheet === 'avail' ? availSheet() : S.sheet === 'addconfirm' ? addConfirmSheet() : accountSheet();
+    $('#sheetbody').innerHTML = S.sheet === 'cart' ? cartSheet() : S.sheet === 'opt' ? optSheet() : S.sheet === 'avail' ? availSheet() : S.sheet === 'addconfirm' ? addConfirmSheet() : S.sheet === 'stockadd' ? stockAddSheet() : S.sheet === 'stockedit' ? stockEditSheet() : accountSheet();
     s.hidden = false;
   }
   function toast(msg) {
@@ -396,7 +435,8 @@
     if (!S.session) return Promise.resolve();
     return api('state').then(function (j) {
       S.comandas = j.comandas || []; S.catsServer = j.categorias || S.catsServer; S.agotados = new Set(j.agotados || []); S.synced = true; S.online = true; S.lastSync = Date.now();
-      LS.set('cm_state', { comandas: S.comandas, agotados: j.agotados || [] });
+      if (j.almacen && !S.stockPend) S.stock = j.almacen;   // si hay cambios en vuelo, el siguiente sync trae el estado final
+      LS.set('cm_state', { comandas: S.comandas, agotados: j.agotados || [], almacen: S.stock });
     }).catch(function (e) {
       if (e.kind === 'auth') { logout(e.message); return; }
       S.online = false;
@@ -447,6 +487,21 @@
       toast(e.kind === 'net' ? 'Sin conexión: no se pudo cambiar' : 'No se pudo cambiar: ' + e.message);
     }).then(function () { delete S.busy[k]; render(); });
   }
+  function stockErr(e, fallback) {
+    if (e.kind === 'auth') { logout(e.message); return; }
+    toast(e.kind === 'net' ? 'Sin conexión: no se pudo guardar' : (fallback || 'No se pudo guardar') + ': ' + e.message);
+  }
+  // Suma o resta con un delta: así dos móviles que tocan a la vez no se pisan.
+  function stockDelta(p, d) {
+    if (d < 0 && p.cantidad + d < 0) return;
+    p.cantidad += d; S.stockPend++; render();
+    api('stock_ajuste', { id: p.id, delta: d }).then(function (j) {
+      S.stockPend--; if (!S.stockPend && j.almacen) S.stock = j.almacen;
+    }).catch(function (e) {
+      S.stockPend--; var q = findStock(p.id); if (q) q.cantidad = Math.max(0, q.cantidad - d);
+      stockErr(e);
+    }).then(function () { render(); });
+  }
   var findItem = function (id) { return S.menu.filter(function (p) { return p.id === id; })[0]; };
   var pressTimer = null, longFired = false;
 
@@ -460,6 +515,7 @@
       api('state', { pin: pin }).then(function (j) {
         S.session = { pin: pin, who: who }; LS.set('cm_session', S.session);
         S.comandas = j.comandas || []; S.catsServer = j.categorias || S.catsServer; S.agotados = new Set(j.agotados || []); S.synced = true; S.online = true; S.lastSync = Date.now();
+        if (j.almacen) S.stock = j.almacen;
         delete S.busy.login; render(); flushQueue();
       }).catch(function (e) {
         delete S.busy.login;
@@ -480,7 +536,7 @@
       S.opt = { item: it, kind: k, tipo: '', desc: false, lac: false, veg: false, azucar: 'Sin azúcar', mixer: '', leche: k === 'chai' ? 'Leche' : 'Agua', tipoTe: '', sabor: '', texto: '', noTipo: k === 'cafe' && esCapuchino(it), qty: 1, error: '' };
       openSheet('opt');
     },
-    pick: function (d) { S.opt[d.g] = d.v; S.opt.error = ''; if (d.g === 'tipoTe' && d.v !== 'bubble') S.opt.sabor = ''; renderSheet(); },
+    pick: function (d) { if (d.g === 'sunit') { S.sf.unit = d.v; S.sf.err = ''; renderSheet(); return; } S.opt[d.g] = d.v; S.opt.error = ''; if (d.g === 'tipoTe' && d.v !== 'bubble') S.opt.sabor = ''; renderSheet(); },
     tog: function (d) {
       S.opt[d.g] = !S.opt[d.g];
       if (S.opt[d.g] && d.g === 'lac') S.opt.veg = false;   // una sola leche alternativa
@@ -545,6 +601,46 @@
     account: function () { openSheet('account'); },
     setwho: function (d) { S.session.who = d.v; LS.set('cm_session', S.session); LS.set('cm_who', d.v); renderSheet(); render(); },
     logout: function () { logout(''); },
+    stk: function (d) { var p = findStock(d.id); if (p) stockDelta(p, +d.d); },
+    stockadd: function () { S.sf = { name: '', qty: '0', unit: '', err: '' }; openSheet('stockadd'); },
+    stockaddgo: function () {
+      var f = S.sf, name = f.name.replace(/\s+/g, ' ').trim(), unit = f.unit.replace(/\s+/g, ' ').trim(), qty = f.qty.trim() === '' ? '0' : f.qty.trim();
+      f.err = '';
+      if (S.busy.stockadd) return;
+      if (!name) f.err = 'Escribe el nombre.';
+      else if (!unit) f.err = 'Elige o escribe la unidad.';
+      else if (!/^\d{1,5}$/.test(qty)) f.err = 'La cantidad ha de ser un número entero.';
+      else if (/^[=+\-@]/.test(name) || /^[=+\-@]/.test(unit)) f.err = 'No puede empezar por = + - @.';
+      else if (S.stock.some(function (p) { return norm(p.nombre) === norm(name); })) f.err = 'Ya existe «' + name + '» en el almacén.';
+      if (f.err) { renderSheet(); return; }
+      S.busy.stockadd = true; renderSheet();
+      api('stock_alta', { nombre: name, cantidad: +qty, unidad: unit }).then(function (j) {
+        S.stock = j.almacen || S.stock; S.sheet = null; renderSheet(); render(); toast('Añadido: ' + name);
+      }).catch(function (e) {
+        if (e.kind === 'auth') { logout(e.message); return; }
+        f.err = e.kind === 'net' ? 'Sin conexión: no se pudo añadir. Mira la lista antes de repetirlo.' : e.message;
+        renderSheet();
+      }).then(function () { delete S.busy.stockadd; if (S.sheet === 'stockadd') renderSheet(); });
+    },
+    stockedit: function (d) { var p = findStock(d.id); if (!p) return; S.sedit = { id: p.id, val: String(p.cantidad), arm: false, err: '' }; openSheet('stockedit'); },
+    stockfix: function () {
+      var e = S.sedit, p = findStock(e.id), v = e.val.trim();
+      if (!p) { closeSheet(); return; }
+      if (!/^\d{1,5}$/.test(v)) { e.err = 'Escribe un número entero (0 o más).'; renderSheet(); return; }
+      var prev = p.cantidad; p.cantidad = +v; S.stockPend++; S.sheet = null; renderSheet(); render();
+      api('stock_fijar', { id: p.id, cantidad: +v }).then(function (j) {
+        S.stockPend--; if (!S.stockPend && j.almacen) S.stock = j.almacen; toast(p.nombre + ': ' + v + ' ' + p.unidad);
+      }).catch(function (er) { S.stockPend--; p.cantidad = prev; stockErr(er); }).then(function () { render(); });
+    },
+    stockdel: function () {
+      var e = S.sedit, p = findStock(e.id);
+      if (!p) { closeSheet(); return; }
+      if (!e.arm) { e.arm = true; renderSheet(); return; }
+      var prev = S.stock.slice(); S.stock = S.stock.filter(function (x) { return x.id !== p.id; }); S.stockPend++; S.sheet = null; renderSheet(); render();
+      api('stock_borrar', { id: p.id }).then(function (j) {
+        S.stockPend--; if (!S.stockPend && j.almacen) S.stock = j.almacen; toast('Borrado: ' + p.nombre);
+      }).catch(function (er) { S.stockPend--; S.stock = prev; stockErr(er); }).then(function () { render(); });
+    },
     aref: function () { S.add.ref = !S.add.ref; render(); },
     arev: function () {
       var f = S.add, cat = categoriaElegida(), precio = f.price.replace(',', '.').trim();
@@ -588,6 +684,7 @@
     var t = e.target;
     if (t.id === 'search') { S.q = t.value; var pos = t.selectionStart; render(); var n = $('#search'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) { /* nada */ } } }
     else if (t.id === 'asearch') { S.aq = t.value; var p2 = t.selectionStart; render(); var m = $('#asearch'); if (m) { m.focus(); try { m.setSelectionRange(p2, p2); } catch (x) { /* nada */ } } }
+    else if (t.id === 'ssearch') { S.sq = t.value; var p3 = t.selectionStart; render(); var m3 = $('#ssearch'); if (m3) { m3.focus(); try { m3.setSelectionRange(p3, p3); } catch (x) { /* nada */ } } }
     else if (t.dataset && t.dataset.note !== undefined) { var l = cart()[+t.dataset.note]; if (l) { l.nota = t.value; saveCarts(); } }
   });
   document.addEventListener('change', function (e) { if (e.target.id === 'aonly') { S.aonly = e.target.checked; render(); } });
@@ -613,6 +710,10 @@
     else if (t.id === 'a-price') S.add.price = t.value;
     else if (t.id === 'a-newcat') S.add.newCat = t.value;
     else if (t.id === 'o-texto' && S.opt) S.opt.texto = t.value;
+    else if (t.id === 's-name') S.sf.name = t.value;
+    else if (t.id === 's-qty') S.sf.qty = t.value;
+    else if (t.id === 's-unit') { S.sf.unit = t.value; document.querySelectorAll('[data-g="sunit"]').forEach(function (b) { b.setAttribute('aria-pressed', norm(b.dataset.v) === norm(t.value)); }); }
+    else if (t.id === 's-val') S.sedit.val = t.value;
   });
   document.addEventListener('change', function (e) {
     if (e.target.id !== 'a-cat') return;

@@ -136,6 +136,8 @@ h1.title{font:900 44px/.9 var(--display);text-transform:uppercase;margin:6px 0 4
 .lt{font-weight:700;min-width:0;overflow-wrap:anywhere}
 .lt small{display:block;font-weight:400;color:var(--muted)}
 .q{display:flex;align-items:center;gap:6px;flex:none}
+.stn{min-width:56px;min-height:46px;padding:0 6px;font:800 24px/1 var(--display);border-bottom:2px solid var(--ink)}
+.qb:disabled{opacity:.35}
 .qb{width:46px;height:46px;border:2px solid var(--ink);font:800 26px/1 var(--display)}
 .qn{min-width:28px;text-align:center;font:800 24px var(--display);font-variant-numeric:tabular-nums}
 .note{width:100%;margin-top:8px;min-height:44px;padding:8px 10px;border:2px solid var(--line);background:var(--bg);font-size:15px;border-radius:0}

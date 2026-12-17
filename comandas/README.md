@@ -17,6 +17,11 @@ App privada para el equipo de Atlantida Cafe. Se abre en `https://atlantidacafe.
   «Nueva categoría…» para crear otra. Escribe una fila nueva en la hoja de la carta con el siguiente `id`; en la web
   de clientes sale en unos minutos, cuando la hoja publicada se actualiza (en este móvil sale al instante). No se puede
   editar ni borrar desde la app: eso se hace en el Sheet.
+- **Almacén**: pestaña *Almacén* con lo que hay dentro para saber qué reponer. «Añadir producto» pide nombre, cantidad
+  inicial y unidad (Cajas, Unidades u otra escrita). Cada fila tiene − / + (de 1 en 1); tocando el número se escribe una
+  cantidad exacta o se borra el producto. La cantidad nunca baja de 0. Es compartido entre móviles (viaja en `state`) y
+  vive en la pestaña «Almacen» de la hoja privada de comandas, que se crea sola. Los − / + mandan un cambio (+1/−1), no el
+  total, así que dos móviles tocando a la vez no se pisan. Necesita conexión (no hay cola sin red como en las comandas).
 - **Sin conexión**: las comandas se guardan en el móvil y se reenvían solas al volver la red. Cada comanda lleva un id
   único, así que un reintento nunca la duplica.
 

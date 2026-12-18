@@ -200,6 +200,7 @@ function doGet(e) {
  *   disponibilidad -> escribe Disponible (vacio = disponible, "no" = agotado) en la carta
  *   producto       -> añade un producto nuevo a la carta (nombre, precio, categoria, con refresco)
  *   stock_alta     -> añade un producto al almacen (nombre, cantidad, unidad, categoria opcional)
+ *   stock_ideal    -> fija el stock ideal de un producto (vacio = sin stock ideal); la app calcula la lista de la compra
  *   stock_editar   -> corrige el nombre y la unidad de un producto del almacen
  *   stock_categoria-> cambia la categoria de un producto del almacen (vacia = sin categoria)
  *   stock_ajuste   -> suma o resta (delta, p.ej. -1) a la cantidad de un producto del almacen; nunca baja de 0
@@ -212,7 +213,7 @@ const CARTA_GID = 1419609544;
 const COMANDAS_TAB = 'Comandas';
 const COMANDAS_HEADERS = ['id', 'ts', 'mesa', 'camarero', 'items', 'estado', 'servidoPor', 'servidoTs', 'tgMessageId'];
 const ALMACEN_TAB = 'Almacen';
-const ALMACEN_HEADERS = ['id', 'nombre', 'cantidad', 'unidad', 'categoria'];
+const ALMACEN_HEADERS = ['id', 'nombre', 'cantidad', 'unidad', 'categoria', 'ideal'];
 const STOCK_MAX_CANTIDAD = 99999;
 const STOCK_MAX_PRODUCTOS = 300;
 const COMANDA_MAX_EDAD_MS = 18 * 60 * 60 * 1000;
@@ -244,6 +245,7 @@ function handleStaff_(p) {
       case 'producto': return crearProducto_(p);
       case 'stock_alta': return stockAlta_(p);
       case 'stock_ajuste': return stockAjuste_(p.id, p.delta);
+      case 'stock_ideal': return stockIdeal_(p.id, p.ideal);
       case 'stock_editar': return stockEditar_(p.id, p.nombre, p.unidad);
       case 'stock_categoria': return stockCategoria_(p.id, p.categoria);
       case 'stock_fijar': return stockFijar_(p.id, p.cantidad);
@@ -305,8 +307,8 @@ function almacenSheet_() {
     hoja = ss.insertSheet(ALMACEN_TAB);
     hoja.appendRow(ALMACEN_HEADERS);
     hoja.setFrozenRows(1);
-  } else if (String(hoja.getRange(1, 5).getValue()) !== 'categoria') {
-    hoja.getRange(1, 5).setValue('categoria');   // hoja creada antes de existir las categorias
+  } else if (String(hoja.getRange(1, ALMACEN_HEADERS.length).getValue()) !== ALMACEN_HEADERS[ALMACEN_HEADERS.length - 1]) {
+    hoja.getRange(1, 1, 1, ALMACEN_HEADERS.length).setValues([ALMACEN_HEADERS]);   // hoja creada antes de las columnas nuevas
   }
   return hoja;
 }
@@ -317,7 +319,7 @@ function leerAlmacen_() {
   if (ultima < 2) return [];
   return hoja.getRange(2, 1, ultima - 1, ALMACEN_HEADERS.length).getValues()
     .filter(function (f) { return String(f[0]) !== ''; })
-    .map(function (f) { return { id: String(f[0]), nombre: String(f[1]), cantidad: Number(f[2]) || 0, unidad: String(f[3]), categoria: String(f[4] || '') }; });
+    .map(function (f) { return { id: String(f[0]), nombre: String(f[1]), cantidad: Number(f[2]) || 0, unidad: String(f[3]), categoria: String(f[4] || ''), ideal: f[5] === '' || f[5] === null ? null : Number(f[5]) }; });
 }
 
 function cantidadStock_(valor) {
@@ -347,6 +349,7 @@ function stockAlta_(p) {
   if (/^[=+\-@]/.test(nombre) || /^[=+\-@]/.test(unidad)) throw new Error('El nombre y la unidad no pueden empezar por = + - @.');
   let categoria = limpiarTexto_(p.categoria, 30);
   if (/^[=+\-@]/.test(categoria)) throw new Error('La categoria no puede empezar por = + - @.');
+  const ideal = idealStock_(p.ideal);
   const cantidad = cantidadStock_(p.cantidad === '' || p.cantidad === undefined ? 0 : p.cantidad);
   return conCerrojo_(function () {
     const hoja = almacenSheet_();
@@ -355,7 +358,7 @@ function stockAlta_(p) {
     if (actuales.length >= STOCK_MAX_PRODUCTOS) throw new Error('Demasiados productos en el almacen.');
     if (actuales.some(function (x) { return normTexto_(x.nombre) === normTexto_(nombre); })) throw new Error('Ya existe "' + nombre + '" en el almacen.');
     const id = 's' + Utilities.getUuid().replace(/-/g, '').slice(0, 8);
-    hoja.appendRow([id, nombre, cantidad, unidad, categoria]);
+    hoja.appendRow([id, nombre, cantidad, unidad, categoria, ideal]);
     SpreadsheetApp.flush();
     return { ok: true, almacen: leerAlmacen_() };
   });
@@ -366,6 +369,22 @@ function categoriaStock_(actuales, categoria) {
   const k = normTexto_(categoria);
   for (let i = 0; i < actuales.length; i++) if (actuales[i].categoria && normTexto_(actuales[i].categoria) === k) return actuales[i].categoria;
   return categoria;
+}
+
+// Vacio / null = sin stock ideal (el producto no sale en la lista de la compra).
+function idealStock_(valor) {
+  return valor === '' || valor === null || valor === undefined ? '' : cantidadStock_(valor);
+}
+
+function stockIdeal_(id, ideal) {
+  id = idStock_(id);
+  const n = idealStock_(ideal);
+  return conCerrojo_(function () {
+    const hoja = almacenSheet_();
+    hoja.getRange(filaStock_(hoja, id), 6).setValue(n);
+    SpreadsheetApp.flush();
+    return { ok: true, almacen: leerAlmacen_() };
+  });
 }
 
 function stockEditar_(id, nombre, unidad) {

@@ -206,6 +206,8 @@ function doGet(e) {
  *   stock_ajuste   -> suma o resta (delta, p.ej. -1) a la cantidad de un producto del almacen; nunca baja de 0
  *   stock_fijar    -> pone una cantidad exacta
  *   stock_borrar   -> elimina un producto del almacen
+ * Cada comanda cuenta, por refresco (campo "mixer" de la linea), cuantas veces se pide con una copa: pestaña "UsoRefrescos"
+ * de la hoja privada. Viaja en "state" como refrescos: { nombre: veces } y la app lo usa para ordenar los refrescos.
  * El almacen vive en la pestaña "Almacen" de la hoja privada de comandas (se crea sola) y viaja en "state".
  * ========================================================================== */
 
@@ -214,6 +216,8 @@ const COMANDAS_TAB = 'Comandas';
 const COMANDAS_HEADERS = ['id', 'ts', 'mesa', 'camarero', 'items', 'estado', 'servidoPor', 'servidoTs', 'tgMessageId'];
 const ALMACEN_TAB = 'Almacen';
 const ALMACEN_HEADERS = ['id', 'nombre', 'cantidad', 'unidad', 'categoria', 'ideal'];
+const USO_TAB = 'UsoRefrescos';
+const USO_MAX_FILAS = 120;
 const STOCK_MAX_CANTIDAD = 99999;
 const STOCK_MAX_PRODUCTOS = 300;
 const COMANDA_MAX_EDAD_MS = 18 * 60 * 60 * 1000;
@@ -311,6 +315,46 @@ function almacenSheet_() {
     hoja.getRange(1, 1, 1, ALMACEN_HEADERS.length).setValues([ALMACEN_HEADERS]);   // hoja creada antes de las columnas nuevas
   }
   return hoja;
+}
+
+function usoSheet_() {
+  const ss = comandasSheet_().getParent();
+  let hoja = ss.getSheetByName(USO_TAB);
+  if (!hoja) {
+    hoja = ss.insertSheet(USO_TAB);
+    hoja.appendRow(['nombre', 'veces']);
+    hoja.setFrozenRows(1);
+  }
+  return hoja;
+}
+
+function leerUso_() {
+  const hoja = usoSheet_();
+  const ultima = hoja.getLastRow();
+  const uso = {};
+  if (ultima < 2) return uso;
+  hoja.getRange(2, 1, ultima - 1, 2).getValues().forEach(function (f) {
+    if (String(f[0])) uso[String(f[0])] = Number(f[1]) || 0;
+  });
+  return uso;
+}
+
+// Suma a la cuenta de cada refresco lo pedido en una comanda nueva. Un fallo aqui nunca debe impedir la comanda.
+function sumarUso_(items) {
+  const nuevos = {};
+  items.forEach(function (it) { if (it.mixer) nuevos[it.mixer] = (nuevos[it.mixer] || 0) + it.cantidad; });
+  const nombres = Object.keys(nuevos);
+  if (!nombres.length) return;
+  const hoja = usoSheet_();
+  const ultima = hoja.getLastRow();
+  const filas = ultima < 2 ? [] : hoja.getRange(2, 1, ultima - 1, 2).getValues();
+  nombres.forEach(function (n) {
+    let i = -1;
+    for (let k = 0; k < filas.length; k++) if (String(filas[k][0]) === n) { i = k; break; }
+    if (i > -1) filas[i][1] = (Number(filas[i][1]) || 0) + nuevos[n];
+    else if (filas.length < USO_MAX_FILAS) filas.push([n, nuevos[n]]);
+  });
+  if (filas.length) hoja.getRange(2, 1, filas.length, 2).setValues(filas);
 }
 
 function leerAlmacen_() {
@@ -605,7 +649,7 @@ function estadoCompleto_() {
     });
   }
   const carta = datosCarta_();
-  return { ok: true, now: Date.now(), agotados: carta.agotados, categorias: carta.categorias, comandas: comandas, almacen: leerAlmacen_() };
+  return { ok: true, now: Date.now(), agotados: carta.agotados, categorias: carta.categorias, comandas: comandas, almacen: leerAlmacen_(), refrescos: leerUso_() };
 }
 
 function validarComanda_(p) {
@@ -626,7 +670,9 @@ function validarComanda_(p) {
     if (!producto || producto.length > 120) throw new Error('Producto invalido.');
     if (!Number.isInteger(cantidad) || cantidad <= 0 || cantidad > MAX_CANTIDAD) throw new Error('Cantidad invalida para "' + producto + '".');
     if (opcion.length > 80 || nota.length > 80) throw new Error('Opcion o nota demasiado larga.');
-    return { producto: producto, cantidad: cantidad, opcion: opcion, nota: nota };
+    let mixer = limpiarTexto_(raw && raw.mixer, 60);
+    if (/^[=+\-@]/.test(mixer)) mixer = '';   // nunca se guarda un texto que Sheets leeria como formula
+    return { producto: producto, cantidad: cantidad, opcion: opcion, nota: nota, mixer: mixer };
   });
   return { id: id, mesa: mesa, camarero: camarero, items: items };
 }
@@ -670,6 +716,7 @@ function crearComanda_(p) {
     } else {
       hoja.appendRow([c.id, Date.now(), c.mesa, c.camarero, JSON.stringify(c.items), 'pendiente', '', '', '']);
       fila = hoja.getLastRow();
+      try { sumarUso_(c.items); } catch (err) { /* el recuento no es critico */ }
     }
     // Si Telegram falla, la comanda queda guardada sin tgMessageId; el reintento de la app
     // (mismo id) vuelve a intentar solo el aviso, sin duplicar la fila.

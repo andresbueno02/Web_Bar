@@ -149,6 +149,15 @@
   var TIPOS = ['Solo', 'Cortado', 'Mitad', 'Sombra', 'Nube', 'Manchado'];
   var LECHES_INFUSION = ['Agua', 'Leche', 'Leche sin lactosa', 'Leche vegetal'];
   var LECHES_CHAI = ['Leche', 'Leche sin lactosa', 'Leche vegetal'];
+  // Refrescos de las copas: primero los más pedidos en este móvil, luego la lista inicial de config.js, luego el orden de la hoja.
+  var mixUso = LS.get('cm_mixers', {});   // veces que se ha pedido cada refresco: llega del servidor (todos los móviles)
+  function mixerPool(it) {
+    var seed = (CFG.REFRESCOS_ORDEN || []).map(norm), orig = S.menu;
+    var pos = function (p) { var i = seed.indexOf(norm(p.name)); return i === -1 ? 999 : i; };
+    return S.menu.filter(function (p) { return p.cat === it.custom && avail(p); }).sort(function (a, b) {
+      return ((mixUso[b.name] || 0) - (mixUso[a.name] || 0)) || (pos(a) - pos(b)) || (orig.indexOf(a) - orig.indexOf(b));
+    });
+  }
   var esCapuchino = function (it) { return /capuch/.test(norm(it.name)); }; // siempre es igual: no pide tipo de café
   var AZUCAR = ['Sin azúcar', 'Azúcar', 'Sacarina', 'Azúcar moreno'];
   function kindOf(it) {
@@ -451,7 +460,7 @@
     } else if (o.kind === 'azucar') {
       g += '<div class="grp"><h3 class="sec">Azúcar</h3><div class="opts">' + AZUCAR.map(function (t) { return chipB('azucar', t, o.azucar === t); }).join('') + '</div></div>';
     } else if (o.kind === 'mix') {
-      var pool = S.menu.filter(function (p) { return p.cat === it.custom && avail(p); });
+      var pool = mixerPool(it);
       g += '<div class="grp"><h3 class="sec">Con</h3><div class="opts">' + chipB('mixer', 'Sin refresco', o.mixer === '') .replace('data-v="Sin refresco"', 'data-v=""') +
         pool.map(function (p) { return chipB('mixer', p.name, o.mixer === p.name); }).join('') + '</div></div>';
     }
@@ -491,6 +500,7 @@
     if (!S.session) return Promise.resolve();
     return api('state').then(function (j) {
       S.comandas = j.comandas || []; S.catsServer = j.categorias || S.catsServer; S.agotados = new Set(j.agotados || []); S.synced = true; S.online = true; S.lastSync = Date.now();
+      if (j.refrescos) { mixUso = j.refrescos; LS.set('cm_mixers', mixUso); }
       if (j.almacen && !S.stockPend) S.stock = j.almacen;   // si hay cambios en vuelo, el siguiente sync trae el estado final
       LS.set('cm_state', { comandas: S.comandas, agotados: j.agotados || [], almacen: S.stock });
     }).catch(function (e) {
@@ -521,11 +531,12 @@
   }
 
   /* ---------- acciones ---------- */
-  function addLine(it, opcion, qty) {
+  function addLine(it, opcion, qty, mixer) {
     var c = cart(), key = it.id + '|' + (opcion || '');
     var f = c.filter(function (l) { return l.key === key && !l.nota; })[0];
+    if (f && mixer) f.mixer = mixer;
     if (f) f.qty = Math.min(CFG.MAX_CANTIDAD_LINEA, f.qty + qty);
-    else c.push({ key: key, productoId: it.id, name: it.name, price: it.price, qty: Math.min(CFG.MAX_CANTIDAD_LINEA, qty), opcion: opcion || '', nota: '' });
+    else c.push({ key: key, productoId: it.id, name: it.name, price: it.price, qty: Math.min(CFG.MAX_CANTIDAD_LINEA, qty), opcion: opcion || '', nota: '', mixer: mixer || '' });
     saveCarts();
   }
   function setAvail(it, disponible) {
@@ -572,6 +583,7 @@
         S.session = { pin: pin, who: who }; LS.set('cm_session', S.session);
         S.comandas = j.comandas || []; S.catsServer = j.categorias || S.catsServer; S.agotados = new Set(j.agotados || []); S.synced = true; S.online = true; S.lastSync = Date.now();
         if (j.almacen) S.stock = j.almacen;
+        if (j.refrescos) { mixUso = j.refrescos; LS.set('cm_mixers', mixUso); }
         delete S.busy.login; render(); flushQueue();
       }).catch(function (e) {
         delete S.busy.login;
@@ -615,8 +627,8 @@
           op = 'Bubble ' + o.sabor;
         } else if (o.tipoTe === 'gas') op = 'Con gas';
       }
-      else if (o.kind === 'mix') op = o.mixer;
-      addLine(o.item, op, o.qty); S.sheet = null; renderSheet(); render(); toast('Añadido: ' + o.item.name);
+      else if (o.kind === 'mix') { op = o.mixer; if (op) { mixUso[op] = (mixUso[op] || 0) + o.qty; LS.set('cm_mixers', mixUso); } }
+      addLine(o.item, op, o.qty, o.kind === 'mix' ? o.mixer : ''); S.sheet = null; renderSheet(); render(); toast('Añadido: ' + o.item.name);
     },
     cart: function () { openSheet('cart'); },
     close: closeSheet,
@@ -626,7 +638,7 @@
       var c = cart(); if (!c.length) return;
       var id = uid(), mesa = String(S.mesa);
       S.queue.push({ id: id, mesa: mesa, camarero: S.session.who, ts: Date.now(), error: null,
-        items: c.map(function (l) { return { producto: l.name, cantidad: l.qty, opcion: l.opcion, nota: (l.nota || '').trim() }; }) });
+        items: c.map(function (l) { return { producto: l.name, cantidad: l.qty, opcion: l.opcion, nota: (l.nota || '').trim(), mixer: l.mixer || '' }; }) });
       saveQueue(); S.carts[S.mesa] = []; saveCarts(); S.sheet = null; renderSheet(); render();
       toast('¡Marchando! ' + mesaName(mesa) + ' enviada');
       flushQueue();

@@ -166,6 +166,7 @@
     if (c === 'cafe' || c === 'cafes') return 'cafe';
     var cat = norm(it.cat);
     if ((cat === 'cafes' || cat === 'cafe') && COFFEE_EXCL.indexOf(norm(it.name)) === -1) return 'cafe';
+    if (cat === 'dulces' && /^(crepe|gofre|tortita)s?\b/.test(norm(it.name))) return 'dulce';
     if (cat === 'infusiones') return 'infusion';
     // Tipo 'chai' = bebida con leche: chai, Colacao y descafeinado de sobre (leche + azúcar, sin tipo de café)
     if (cat === 'chai') return 'chai';
@@ -450,6 +451,14 @@
     } else if (o.kind === 'infusion' || o.kind === 'chai') {
       g += '<div class="grp"><h3 class="sec">Con</h3><div class="opts">' + (o.kind === 'chai' ? LECHES_CHAI : LECHES_INFUSION).map(function (t) { return chipB('leche', t, o.leche === t); }).join('') + '</div></div>' +
         '<div class="grp"><h3 class="sec">Azúcar</h3><div class="opts">' + AZUCAR.map(function (t) { return chipB('azucar', t, o.azucar === t); }).join('') + '</div></div>';
+    } else if (o.kind === 'dulce') {
+      var grupo = function (titulo, g2, valores, sel) {
+        return '<div class="grp"><h3 class="sec">' + titulo + '</h3><div class="opts">' + valores.map(function (v) { return chipL(g2, v[0], v[1], sel === v[0]); }).join('') + '</div></div>';
+      };
+      var par = function (n) { return [n, n]; };
+      g += grupo('Salsa', 'salsa', [['', 'Sin salsa']].concat(CFG.SALSAS.map(par)), o.salsa) +
+        grupo('Topping', 'topping', [['', 'Sin topping']].concat(CFG.TOPPINGS.map(par)), o.topping) +
+        grupo('Nata', 'nata', ['Con nata', 'Sin nata'].map(par), o.nata);
     } else if (o.kind === 'especificar') {
       g += '<div class="grp"><h3 class="sec">¿Cuál?</h3><input id="o-texto" class="field" type="text" maxlength="60" autocomplete="off" placeholder="Ej: croissant, tarta de queso…" value="' + esc(o.texto) + '"></div>';
     } else if (o.kind === 'tefrio') {
@@ -601,7 +610,7 @@
       if (!avail(it)) { toast(it.name + ' está agotado'); return; }
       var k = kindOf(it);
       if (k === 'plain') { addLine(it, '', 1); render(); return; }
-      S.opt = { item: it, kind: k, tipo: '', desc: false, lac: false, veg: false, azucar: 'Sin azúcar', mixer: '', leche: k === 'chai' ? 'Leche' : 'Agua', tipoTe: '', sabor: '', texto: '', noTipo: k === 'cafe' && esCapuchino(it), qty: 1, error: '' };
+      S.opt = { item: it, kind: k, tipo: '', desc: false, lac: false, veg: false, azucar: 'Sin azúcar', mixer: '', leche: k === 'chai' ? 'Leche' : 'Agua', tipoTe: '', sabor: '', texto: '', salsa: '', topping: '', nata: '', noTipo: k === 'cafe' && esCapuchino(it), qty: 1, error: '' };
       openSheet('opt');
     },
     pick: function (d) { if (d.g === 'sunit') { S.sf.unit = d.v; S.sf.err = ''; renderSheet(); return; } S.opt[d.g] = d.v; S.opt.error = ''; if (d.g === 'tipoTe' && d.v !== 'bubble') S.opt.sabor = ''; renderSheet(); },
@@ -619,6 +628,10 @@
         op = [o.noTipo ? '' : o.tipo, o.desc ? 'Descafeinado' : '', o.lac ? 'Sin lactosa' : o.veg ? 'Leche vegetal' : '', o.azucar].filter(Boolean).join(', ');
       } else if (o.kind === 'infusion' || o.kind === 'chai') op = [o.leche, o.azucar].join(', ');
       else if (o.kind === 'azucar') op = o.azucar;
+      else if (o.kind === 'dulce') {
+        if (!o.nata) { o.error = 'Elige con o sin nata.'; renderSheet(); return; }
+        op = [o.salsa ? 'Salsa ' + o.salsa : 'Sin salsa', o.topping ? 'topping ' + o.topping : 'sin topping', o.nata.toLowerCase()].join(', ');
+      }
       else if (o.kind === 'especificar') op = (o.texto || '').replace(/\s+/g, ' ').trim();
       else if (o.kind === 'tefrio') {
         if (o.tipoTe === 'bubble') {

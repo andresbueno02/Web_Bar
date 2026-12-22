@@ -9,6 +9,9 @@ window.COMANDAS_CONFIG = (function () {
     CAMAREROS: ['Mamá', 'Carlos', 'Andrés', 'Virgi'],
     // Mesas 0-21 (las de los QR) más la barra.
     MESAS: (function () { var m = []; for (var i = 0; i <= 21; i++) m.push(String(i)); m.push('Barra'); return m; })(),
+    // Crepes, gofres y tortitas (mismas listas que en app.js)
+    SALSAS: ['Nutella', 'Nocilla', 'Nocilla blanca', 'Chocolate blanco', 'Chocolate crunch', 'Kinder', 'Kit Kat', 'Lotus', 'Turrón', 'Dulce de leche', 'Toffee'],
+    TOPPINGS: ['Lacasitos', 'Conguitos', 'Oreo', 'Turrón', 'Galletas Lotus', 'Virutas de chocolate', 'Fideos de chocolate', 'Fideos de colores'],
     // Productos que solo existen en el comandero (no están en la hoja ni salen en la web). Sin precio.
     // «especificar» abre un campo de texto «¿Cuál?» al pedirlos (por ejemplo, qué dulce).
     EXTRAS_COMANDERO: {

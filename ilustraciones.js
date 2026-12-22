@@ -142,6 +142,11 @@ function scaleFor(name){var n=name.toLowerCase();return /^caña/.test(n)?.8:/^co
     '<path d="M100 48 Q104 36 112 32" fill="none" stroke-width="3"/><circle cx="100" cy="50" r="9" fill="#B3392B"/>' +
     '</g></symbol>';
 
+  /* crepe, gofre y tortitas */
+  SPRITE += '<symbol id="gofre" viewBox="0 0 200 200"><g stroke="#1B2A22" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"><g transform="rotate(-10 100 100)"><rect x="36" y="36" width="128" height="128" rx="18" fill="#D6A23E"/><rect x="50" y="50" width="28" height="28" rx="5" fill="#B9832A" stroke-width="4"/><rect x="86" y="50" width="28" height="28" rx="5" fill="#B9832A" stroke-width="4"/><rect x="122" y="50" width="28" height="28" rx="5" fill="#B9832A" stroke-width="4"/><rect x="50" y="86" width="28" height="28" rx="5" fill="#B9832A" stroke-width="4"/><rect x="86" y="86" width="28" height="28" rx="5" fill="#B9832A" stroke-width="4"/><rect x="122" y="86" width="28" height="28" rx="5" fill="#B9832A" stroke-width="4"/><rect x="50" y="122" width="28" height="28" rx="5" fill="#B9832A" stroke-width="4"/><rect x="86" y="122" width="28" height="28" rx="5" fill="#B9832A" stroke-width="4"/><rect x="122" y="122" width="28" height="28" rx="5" fill="#B9832A" stroke-width="4"/></g><path d="M46 62 Q62 34 96 42 Q132 26 150 56 Q168 74 146 86 Q140 112 128 90 Q112 78 100 94 Q92 128 80 96 Q68 80 56 92 Q34 86 46 62 Z" fill="#5A3420"/></g></symbol>';
+  SPRITE += '<symbol id="crepe" viewBox="0 0 200 200"><g stroke="#1B2A22" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"><ellipse cx="100" cy="166" rx="84" ry="16" fill="#F3F4EE"/><path d="M22 150 L104 30 Q176 62 180 150 Q104 180 22 150 Z" fill="#E7B85A"/><path d="M104 30 Q112 108 62 162" fill="none"/><path d="M62 98 Q84 114 98 92 Q112 72 130 98 Q144 120 164 104" stroke="#5A3420" stroke-width="11" fill="none"/><circle cx="112" cy="62" r="13" fill="#B3392B"/></g></symbol>';
+  SPRITE += '<symbol id="tortitas" viewBox="0 0 200 200"><g stroke="#1B2A22" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"><ellipse cx="100" cy="164" rx="82" ry="15" fill="#F3F4EE"/><path d="M38 140 v12 a62 17 0 0 0 124 0 v-12" fill="#C98E35"/><ellipse cx="100" cy="140" rx="62" ry="17" fill="#E7B85A"/><path d="M38 115 v12 a62 17 0 0 0 124 0 v-12" fill="#C98E35"/><ellipse cx="100" cy="115" rx="62" ry="17" fill="#E7B85A"/><path d="M38 90 v12 a62 17 0 0 0 124 0 v-12" fill="#C98E35"/><ellipse cx="100" cy="90" rx="62" ry="17" fill="#E7B85A"/><path d="M62 84 Q100 68 140 84 Q148 94 134 96 L134 120 Q126 130 120 118 L120 101 Q100 108 82 101 L82 111 Q74 122 68 110 L68 96 Q52 90 62 84 Z" fill="#5A3420"/><circle cx="102" cy="68" r="13" fill="#B3392B"/></g></symbol>';
+
   function norm(s) { return String(s == null ? '' : s).trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
 
   /* categoría de la hoja -> dibujo */
@@ -156,6 +161,8 @@ function scaleFor(name){var n=name.toLowerCase();return /^caña/.test(n)?.8:/^co
     if (cat === 'te frio') return teaFrio(n);
     var spirits = { ron: 'Ron', whisky: 'Whisky', ginebra: 'Ginebra', vodka: 'Vodka', licores: 'Licores', licor: 'Licores' };
     if (spirits[cat]) return spirit(spirits[cat], n);
+    var dulce = /^(crepe|gofre|tortita)/.exec(norm(n));
+    if (cat === 'dulces' && dulce) return W(U(dulce[1] === 'tortita' ? 'tortitas' : dulce[1]));
     if (cat === 'dulces' || cat === 'dulce' || cat === 'postres') return W(U('dulce'));
     if (cat === 'vinos' || cat === 'vino') return W(U('vino'));
     if (cat === 'cocteles' || cat === 'coctel del dia' || cat === 'coctel') return W(U('coctel'));

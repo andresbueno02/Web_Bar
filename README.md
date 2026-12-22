@@ -41,6 +41,7 @@ Sin pestaña `Config`, la web usa los valores por defecto de `app.js`. Si define
 ## Cómo está organizada la web
 
 - **Bloques de la portada:** `MACROS` en `app.js` agrupa categorías del Sheet (por ejemplo «Copas» = Ron, Whisky, Ginebra, Vodka, Licores). Una categoría nueva que no esté ahí aparece sola en «Otros».
+- **Crepes, gofres y tortitas:** productos de la categoría `Dulces` llamados `Crepe`, `Gofre` y `Tortitas`; al pedirlos se elige salsa, topping y nata. Las listas están en `SALSAS` y `TOPPINGS` de `app.js` y de `comandas/config.js`.
 - **Navegación:** por `#hash` (`#cervezas`, `#copas`…), así funciona el botón atrás.
 - **Estado abierto/cerrado:** `checkOpenStatus()` en `app.js`; la luz y el horario se refrescan cada minuto.
 - **Dibujos:** `ilustraciones.js` elige un SVG por categoría y nombre (botella por marca, lata, vaso, taza…). Para ajustar una marca, edita las tablas `BR` (alcohol), `RF` (refrescos) o `BB` (cervezas).

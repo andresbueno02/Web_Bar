@@ -49,6 +49,10 @@ const BEBIDAS_CON_LECHE = new Set(['colacao', 'descafeinado de sobre']);
 // Una categoría que empieza por «_» es un extra (p. ej. «_Bubble» con los sabores): no sale en la carta ni en las búsquedas
 // Suplemento sobre el precio del té frío: normal 2,00 €, con gas 2,50 €, bubble tea 3,00 €
 const TEFRIO_EXTRA = { gas: 0.5, bubble: 1 };
+// Crepes, gofres y tortitas: una salsa, un topping y con o sin nata (mismas listas que en comandas/config.js)
+const SALSAS = ['Nutella', 'Nocilla', 'Nocilla blanca', 'Chocolate blanco', 'Chocolate crunch', 'Kinder', 'Kit Kat', 'Lotus', 'Turrón', 'Dulce de leche', 'Toffee'];
+const TOPPINGS = ['Lacasitos', 'Conguitos', 'Oreo', 'Turrón', 'Galletas Lotus', 'Virutas de chocolate', 'Fideos de chocolate', 'Fideos de colores'];
+const DULCE_CON_OPCIONES = /^(crepe|gofre|tortita)s?\b/;
 const esCategoriaOculta = cat => String(cat || '').charAt(0) === '_';
 const COFFEE_TYPES_REGEX = /^(Solo|Cortado|Mitad|Sombra|Nube|Manchado)(?:,|$)/;
 
@@ -121,6 +125,11 @@ const coffeeMilkEl = document.getElementById('coffee-milk');
 const milkLabel = document.getElementById('milk-label');
 const rowType = document.getElementById('row-type');
 const rowDecaf = document.getElementById('row-decaf');
+const dulceOptionsEl = document.getElementById('dulce-options');
+const dulceSalsaEl = document.getElementById('dulce-salsa');
+const dulceToppingEl = document.getElementById('dulce-topping');
+const dulceNataEl = document.getElementById('dulce-nata');
+const dulceErrorEl = document.getElementById('dulce-error');
 const tefrioOptionsEl = document.getElementById('tefrio-options');
 const tefrioTipoEl = document.getElementById('tefrio-tipo');
 const tefrioSaborEl = document.getElementById('tefrio-sabor');
@@ -358,6 +367,16 @@ function setupEventListeners() {
 
     if (optionModalMode === 'select') {
       addToCart(pendingOptionItem, optionModalSelect.value);
+    } else if (optionModalMode === 'dulce') {
+      if (!dulceNataEl.value) {
+        dulceErrorEl.textContent = 'Elige si lo quieres con o sin nata.';
+        dulceErrorEl.classList.remove('hidden');
+        dulceNataEl.focus();
+        return;
+      }
+      const salsa = dulceSalsaEl.value ? `Salsa ${dulceSalsaEl.value}` : 'Sin salsa';
+      const topping = dulceToppingEl.value ? `topping ${dulceToppingEl.value}` : 'sin topping';
+      addToCart(pendingOptionItem, `${salsa}, ${topping}, ${dulceNataEl.value.toLowerCase()}`, true);
     } else if (optionModalMode === 'tefrio') {
       const tipo = tefrioTipoEl.value;
       if (tipo === 'bubble' && !tefrioSaborEl.value) {
@@ -401,6 +420,8 @@ function setupEventListeners() {
       closeOptionModal();
     }
   });
+
+  dulceNataEl.addEventListener('change', () => dulceErrorEl.classList.add('hidden'));
 
   tefrioTipoEl.addEventListener('change', () => {
     rowBubble.classList.toggle('hidden', tefrioTipoEl.value !== 'bubble');
@@ -832,6 +853,7 @@ function drinkKind(item) {
   const cat = normalizeText(item.category);
   if (cat === 'infusiones') return 'infusion';
   if (cat === 'chai') return 'chai';
+  if (cat === 'dulces' && DULCE_CON_OPCIONES.test(normalizeText(item.name))) return 'dulce';
   if (cat === 'te frio') return 'tefrio';   // normal, con gas o bubble tea
   // Colacao y descafeinado de sobre: leche + azúcar, como el chai (sin tipo de café)
   if ((cat === 'cafes' || cat === 'cafe') && BEBIDAS_CON_LECHE.has(normalizeText(item.name))) return 'chai';
@@ -866,7 +888,31 @@ function openTefrioModal(item) {
   optionModal.classList.remove('hidden');
 }
 
+// Crepe, gofre o tortitas: salsa y topping opcionales; la nata hay que elegirla
+function openDulceModal(item) {
+  pendingOptionItem = item;
+  optionModalMode = 'dulce';
+  optionModalTitle.textContent = `${item.name} — elige lo que lleva`;
+  optionModalSelect.classList.add('hidden');
+  coffeeOptionsEl.classList.add('hidden');
+  tefrioOptionsEl.classList.add('hidden');
+  const opciones = (vacia, lista) => `<option value="">${vacia}</option>` +
+    lista.map(n => `<option value="${escapeHTML(n)}">${escapeHTML(n)}</option>`).join('');
+  dulceSalsaEl.innerHTML = opciones('Sin salsa', SALSAS);
+  dulceToppingEl.innerHTML = opciones('Sin topping', TOPPINGS);
+  dulceNataEl.value = '';
+  dulceErrorEl.classList.add('hidden');
+  dulceOptionsEl.classList.remove('hidden');
+  optionOverlay.classList.remove('hidden');
+  optionModal.classList.remove('hidden');
+}
+
 function openDrinkModal(item, kind) {
+  dulceOptionsEl.classList.add('hidden');
+  if (kind === 'dulce') {
+    openDulceModal(item);
+    return;
+  }
   if (kind === 'tefrio') {
     openTefrioModal(item);
     return;
@@ -925,6 +971,7 @@ function handleAddClick(item) {
     }
     pendingOptionItem = item;
     optionModalMode = 'select';
+    dulceOptionsEl.classList.add('hidden');
     optionModalTitle.textContent = `${item.name} — elige tu opción`;
     coffeeOptionsEl.classList.add('hidden');
     tefrioOptionsEl.classList.add('hidden');

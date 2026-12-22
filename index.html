@@ -72,7 +72,7 @@
 
   <link rel="preload" href="fonts/BigShouldersDisplay.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="fonts/fonts.css">
-  <link rel="stylesheet" href="style.css?v=20261211b">
+  <link rel="stylesheet" href="style.css?v=20261222">
 </head>
 <body>
   <a class="skip" href="#content">Ir a la carta</a>
@@ -238,13 +238,30 @@
       <p class="option-modal-error hidden" id="tefrio-error" role="alert"></p>
     </div>
 
+    <!-- Crepes, gofres y tortitas -->
+    <div id="dulce-options" class="coffee-options hidden">
+      <div class="field-row">
+        <label for="dulce-salsa">Salsa</label>
+        <select id="dulce-salsa" class="select"></select>
+      </div>
+      <div class="field-row">
+        <label for="dulce-topping">Topping</label>
+        <select id="dulce-topping" class="select"></select>
+      </div>
+      <div class="field-row">
+        <label for="dulce-nata">Nata</label>
+        <select id="dulce-nata" class="select"><option value="">¿Con o sin nata?</option><option value="Con nata">Con nata</option><option value="Sin nata">Sin nata</option></select>
+      </div>
+      <p class="option-modal-error hidden" id="dulce-error" role="alert"></p>
+    </div>
+
     <div class="modal-actions">
       <button class="btn ghost" id="option-modal-cancel" type="button">Cancelar</button>
       <button class="btn" id="option-modal-confirm" type="button">Añadir</button>
     </div>
   </div>
 
-  <script src="ilustraciones.js?v=20261211b"></script>
-  <script src="app.js?v=20261211b"></script>
+  <script src="ilustraciones.js?v=20261222"></script>
+  <script src="app.js?v=20261222"></script>
 </body>
 </html>

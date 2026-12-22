@@ -19,7 +19,7 @@ window.COMANDAS_CONFIG = (function () {
       productos: [{ nombre: 'Frutos secos' }, { nombre: 'Patatas' }, { nombre: 'Aceitunas' }, { nombre: 'Dulces', especificar: true }]
     },
     // Orden de las categorías en la barra de chips (las que no estén aquí van al final, en el orden de la hoja).
-    CAT_ORDER: ['Cafés', 'Chai', 'Infusiones', 'Cerveza', 'Refrescos', 'Batidos y Zumos', 'Té Frío', 'Picoteo', 'Ron', 'Whisky', 'Ginebra', 'Vodka', 'Licores', 'Cocteles', 'Coctel del Dia', 'Vinos', 'Dulces'],
+    CAT_ORDER: ['Cafés', 'Dulces', 'Chai', 'Infusiones', 'Cerveza', 'Refrescos', 'Batidos y Zumos', 'Té Frío', 'Picoteo', 'Ron', 'Whisky', 'Ginebra', 'Vodka', 'Licores', 'Cocteles', 'Coctel del Dia', 'Vinos'],
     // Refrescos de las copas: los de esta lista salen primero, en este orden, hasta que la app aprenda cuáles se piden más
     // (el servidor cuenta lo que se pide en todos los móviles y pone arriba los más pedidos). Los nombres, tal cual están en la carta.
     REFRESCOS_ORDEN: ['Coca Cola', 'Coca Cola zero', 'Tónica', 'Camaleón', 'Fanta Naranja', 'Fanta Limón', 'Seven Up', 'Tónica zero', 'Agua', 'Agua con Gas', 'Casera Blanca', 'Limonada'],
